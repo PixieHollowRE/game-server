@@ -1,3 +1,4 @@
+import os
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
  
@@ -27,8 +28,18 @@ def parse_recipes(xml_source: str, item_id: int = None) -> list[Recipe]:
     Parse recipeData XML from a file path.
     Returns a list of Recipe objects.
     """
-    tree = ET.parse(xml_source)
-    root = tree.getroot()
+    # xml_source is a file path (e.g. DEFAULT_XML, a pathlib.Path/WindowsPath)
+    # whenever it isn't already raw XML text - ET.fromstring() only accepts
+    # str/bytes, so handing it a Path raises TypeError, not ET.ParseError,
+    # and that used to slip past this function uncaught and kill the AI
+    # process on every crafting-minigame turn-in.
+    if isinstance(xml_source, os.PathLike) or (
+        isinstance(xml_source, str) and not xml_source.lstrip().startswith("<")
+    ):
+        tree = ET.parse(xml_source)
+        root = tree.getroot()
+    else:
+        root = ET.fromstring(xml_source)
  
     recipes = []
  

@@ -2,13 +2,17 @@ from datetime import datetime, timezone
 import time
 import random
 
+from direct.showbase.MessengerGlobal import messenger
+
 from game.otp.otpbase import OTPGlobals
 
 from .DistributedFairyBaseAI import DistributedFairyBaseAI
+from game.fairies.ai import AccountControl
 from game.fairies.fairy import name_xml
 from game.fairies.ai.BakingAssets import BAKED_ITEMS
 from game.fairies.fairy.AuraMapping import AURA_MAPPING, SKIN_COLOR_MAPPING, WING_COLOR_MAPPING
 from game.fairies.fairy.structs.RewardExt import RewardExt
+from game.fairies.housing import GardenData
 from game.fairies.fairy.structs.MiscItem import MiscItem
 from game.fairies.fairy.structs.LiteInvItemExt2 import LiteInvItemExt2
 from game.fairies.fairy.structs.SavedOutfit import SavedOutfit
@@ -29,17 +33,29 @@ from game.fairies.daily.TimeUtils import get_period_start
 
 from game.fairies.housing.HouseConstants import (
     HOUSING_ZONE_OFFSET, ROOM_TYPE_HOME, isValidRoomType)
+from game.fairies.housing import PartyConstants
 from game.fairies.meadow import meadow_xml, TrickOrTreat
 from game.fairies.ai import ZoneConstants
+from game.fairies.ai import ZoneConstants
+from game.fairies.fairy.npc.QuestMgr import QuestMgr, DISABLED_QUEST_IDS, QUEST_TYPE_VISIT_ZONE
+from game.fairies.fairy.npc.DistributedQuest import DistributedQuest, QUEST_OBJECT_ZONE
+from game.fairies.pet import pet_state, pet_xml
 
 # Mail types that light the client's HUD gift-box; written by the shopkeeper AI.
 MAIL_STATUS_POSTCARD = 4
 MAIL_STATUS_GIFTSET = 5
 
-# Shop purchases by itemId (90003 = name change); the client sends no price.
+# Shop purchases by itemId (90002 = Animal Friend instant heal, 90003 = name
+# change); the client sends no price.
 GLOBAL_PURCHASE_ITEMS = {
+    90002: MiscItem.unpackFromTuple((90002, 8006, 0, 3, 3)),
     90003: MiscItem.unpackFromTuple((90003, 8006, 500, 200, 200)),
 }
+
+# The insta-heal potion. HealPetPanel offers this or a free trip to Elixa's
+# Hospital for a healing quest. The panel falls back to a hardcoded 3 when it has
+# no price for the item, so the MiscItem above matches that.
+INSTA_HEAL_ID = 90002
 
 # Mirrors the client's SavedOutfits panel: MAX_OUTFIT_TABS(14) * 2 - 1 slots.
 DEFAULT_MAX_OUTFIT_SLOTS = 1
@@ -75,8 +91,13 @@ EQUIP_SLOT_FIELDS = {
 # An empty LiteInvItemExt2 (invId, itemId, color1, color2, howAcquired).
 EMPTY_LITE_INV_ITEM = [0, 0, 0, 0, 0]
 
-# Off until PixiePower goes live; _grantPixiePower is wired but writes nothing.
-PIXIE_POWER_ENABLED = False
+# Live: gardening and wilderness spells charge dust, cookies and cupcakes and
+# level-ups give it back. Turning this off makes every charge free and every
+# refill a no-op, so the meter simply stops meaning anything.
+PIXIE_POWER_ENABLED = True
+
+# casting a talent skill at a meadow talent spot
+TALENT_SPOT_DUST_COST = 30
 
 # TODO: default should be 10 and max 240 once the PixiePower rules are settled.
 DEFAULT_PIXIE_POWER = 100  # the setPixiePower default in fairy.dc
@@ -93,11 +114,15 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         self.experiencePoints: int = 0
         self.pixiePower: int = DEFAULT_PIXIE_POWER
 
+        self.lastMeadow: int = 0
         self.homeType: int = 0
         self.homeSubType: int = 0
+        self.gardenType: int = 0
 
         # 0 when not in a home; the RealmGuardian tears down the empty ones.
         self.currentHomeOwner: int = 0
+        # The party game room zone we're in, or 0.
+        self.currentPartyGameZone: int = 0
         
         self.dailyChancePlayed: bool = False
 
@@ -105,16 +130,87 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         self.lastGoldTradeAt = None # date
 
         self._originalDNA = {}
+        self.shopPreviewActive = False
         self.lastPoseStatus = -1
+        self.activeQuests = {}
+
+    def sendQuestHistory(self) -> None:
+        doc = self.air.mongoInterface.mongodb.fairies.find_one({"_id": self.doId})
+        if not doc:
+            return
+        history_list = []
+        for entry in (doc.get("questHistory") or []):
+            group = entry.get("questGroup", 0)
+            bitmask = entry.get("questBitmask", 0)
+            accept_time = entry.get("acceptTimeForLastDone", 0)
+            history_list.append((group, bitmask, accept_time))
+        self.sendUpdateToAvatarId(self.doId, "setQuestHistory", [history_list])
+
+    def loadQuests(self) -> None:
+        self.sendQuestHistory()
+
+        doc = self.air.mongoInterface.mongodb.fairies.find_one({"_id": self.doId})
+        if not doc:
+            return
+
+        quest_mgr = QuestMgr.getInstance()
+
+        for entry in (doc.get("questState") or []):
+            q_id = entry.get("questId")
+            step = entry.get("currentStep", 0)
+
+            if q_id is None:
+                print(
+                    f"[QuestLoad] avId={self.doId} has questState "
+                    f"entry without questId: {entry}"
+                )
+                continue
+
+            if q_id in DISABLED_QUEST_IDS:
+                continue
+
+            quest_definition = quest_mgr.getQuestById(q_id)
+            if quest_definition is None:
+                print(
+                    f"[QuestLoad] avId={self.doId} has unknown questId={q_id}; "
+                    "skipping stale quest record"
+                )
+                continue
+
+            if q_id in self.activeQuests:
+                continue
+
+            start_time = entry.get("startTime", int(time.time()))
+            accumulator = entry.get("accumulator", 0)
+            q_obj = DistributedQuest(
+                self.air,
+                self.doId,
+                q_id,
+                step,
+                start_time,
+                accumulator,
+            )
+            q_obj.generateWithRequired(QUEST_OBJECT_ZONE)
+            self.air.sendSetOwnerDoId(q_obj.doId, self.doId)
+            self.activeQuests[q_id] = q_obj
 
     def announceGenerate(self):
         self.air.incrementPopulation()
         self._reportRealmOverflow()
 
+        # Before gold is read below - moves stray pouch diamonds into gold.
+        self.air.inventoryManager.migratePouchDiamonds(self.doId)
+
         # Fill in the missing information from the database (i.e. gold)
         self.air.fillInFairyPlayer(self)
 
+        self.air.experienceManager.syncOnLogin(self)
+
         self.b_setHomeType(self._defaultHomeType())
+        self.b_setGardenType(self._defaultGardenType())
+
+        # After the level is in: the cap it clamps against moves with it.
+        self.loadPixieDust()
 
         self.air.inventoryManager.avatarOnline(self.doId)
 
@@ -129,6 +225,21 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
 
         # An offline recipient never saw the live nudge, so light the box here.
         self._pushPendingMailStatus()
+
+        self.loadQuests()
+
+        # The meadow's AnimalFriendController reads petDNA off this object as the
+        # avatar enters view and never asks again, and the profile panel reads
+        # petDetail once. Neither is a required field, so nothing arrives unless
+        # we push it. toOwner also sends setPetDNA straight to our own connection
+        # so it survives an AI-crash reconnect (see refreshPet).
+        self.refreshPet(toOwner=True)
+        self.sendOwnedPetOutfits()
+
+    def sendOwnedPetOutfits(self) -> None:
+        # The pet wardrobe grays out every outfit not in this list, and
+        # AnimalFriendManager uses it to tell us when there are none left to give.
+        self.sendUpdateToAvatarId(self.doId, "hasPetOutfits", [pet_state.getOwnedOutfits(self.air, self.doId)])
 
     def d_statusUpdateFromFairy(self, fromPlayerId: int, status: int) -> None:
         # 4/5 light the HUD gift-box; it clears when we next stand in our home.
@@ -157,12 +268,33 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         """
         # TODO: Set a post-remove message in case of an AI crash.
 
+        self._endSweets()
+        self.endShopPreview()
+
         # Leave any home realm we were in so it can be torn down if now empty.
         if self.currentHomeOwner:
             self.air.sendRealmOccupancyUpdate(self.doId, 0, self.currentHomeOwner)
             self.currentHomeOwner = 0
 
-        self.air.sendFriendManagerAccountOffline(self.DISLid)
+        # If we disconnected mid-run, drop us from whatever wilderness instance
+        # we were in so the party list stays accurate and an emptied instance
+        # gets torn down.
+        self.air.leaveAnyWilderness(self.doId)
+        if self.air.showManager is not None:
+            self.air.showManager.fairyMoved(self.doId, 0)
+        if self.air.emoteBadges is not None:
+            self.air.emoteBadges.left(self.doId)
+
+        # AIDistrict.getAvatarExitEvent is only ever sent by its debug-disconnect
+        # path, so nothing listening for it (a meadow game seat, say) would hear
+        # about a real logout. This is where an avatar actually leaves the district.
+        messenger.send(self.air.getAvatarExitEvent(self.doId))
+
+        self.air.sendFriendManagerAccountOffline(self.DISLid, self.doId)
+
+        for q_id, q_obj in list(self.activeQuests.items()):
+            q_obj.requestDelete()
+        self.activeQuests.clear()
 
         self.air.decrementPopulation()
 
@@ -175,7 +307,7 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         return self.DISLname
 
     def setDISLid(self, DISLid: int) -> None:
-        self.air.sendFriendManagerAccountOnline(DISLid)
+        self.air.sendFriendManagerAccountOnline(DISLid, self.doId)
 
         self.DISLid = DISLid
 
@@ -226,20 +358,69 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         )
         self.b_setDailyChancePlayed(1)
 
+    def endShopPreview(self) -> None:
+        if not self.shopPreviewActive:
+            return
+
+        self.shopPreviewActive = False
+        self.d_setFairyDNA(self.getFairyDNA())
+        self.redrawFairy()
+
     def setActualZoneId(self, zoneId) -> None:
+        if zoneId != getattr(self, "actualZoneId", zoneId):
+            self.endShopPreview()
+
+        self.actualZoneId = zoneId
+
         if zoneId == 50046: # Vidia's
             if self.dailyChanceCanSpin():
                 self.b_setDailyChancePlayed(0)
 
-        # Housing zones are ownerId + offset; anything else is not a home.
-        homeOwner = zoneId - HOUSING_ZONE_OFFSET if zoneId >= HOUSING_ZONE_OFFSET else 0
+        # A party game room still counts as being at the party in the house it was
+        # launched from, so everyone leaving for a game doesn't empty the house --
+        # which would tear the realm down under them, or end the party of a host who
+        # went to play. Otherwise housing zones are ownerId + offset, and anything
+        # else, including a wilderness instance up in the hosted-game range, is not
+        # a home.
+        partyGame = self.air.partyGames.get(zoneId) if ZoneConstants.isPartyGameZone(zoneId) else None
+
+        if partyGame is not None and partyGame.realm is not None:
+            homeOwner = partyGame.realm.ownerId
+        elif HOUSING_ZONE_OFFSET <= zoneId < ZoneConstants.HOSTED_GAME_ZONE_START:
+            homeOwner = zoneId - HOUSING_ZONE_OFFSET
+        else:
+            homeOwner = 0
+
+        if zoneId != self.currentPartyGameZone:
+            previousGame = self.air.partyGames.get(self.currentPartyGameZone)
+            if previousGame is not None:
+                previousGame.playerLeft(self.doId)
+            self.currentPartyGameZone = zoneId if partyGame is not None else 0
+
+        if partyGame is not None:
+            partyGame.playerArrived(self.doId)
+
         if homeOwner != self.currentHomeOwner:
             previousOwner = self.currentHomeOwner
             self.currentHomeOwner = homeOwner
             self.air.sendRealmOccupancyUpdate(self.doId, homeOwner, previousOwner)
 
+        self.air.leaveAnyWilderness(self.doId, keepZoneId=zoneId)
+
+        if self.air.showManager is not None and not getattr(self, "famousFairyId", 0):
+            self.air.showManager.fairyMoved(self.doId, zoneId)
+
         if badge_events.get_meadow_badge_for_zone(zoneId) is not None:
             self.air.badgeManager.d_exploreMeadow(self.doId, zoneId)
+
+        # Quest objects deliberately do NOT follow the avatar between zones.
+        # Relocating them into the avatar's visible zone gave every client in
+        # that zone (including the owner) a plain generate, which the client's
+        # empty initDistributedQuest() cannot read - see DistributedQuest.py.
+        # The owner already holds them via the owner-generate path, which is
+        # independent of location, so there is nothing to keep in sync here.
+        QuestMgr.getInstance().addQuestGoalProgress(
+            self.air, self.doId, QUEST_TYPE_VISIT_ZONE, amount=1, meadow_zone=zoneId)
 
         visitBadge = badge_events.ZONE_TO_VISIT_BADGE.get(zoneId)
 
@@ -648,7 +829,9 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
 
     def setHotspotTriggered(self, tagId, hotspotFrame) -> None:
         """
-        Play a shared meadow hotspot for everyone in the zone.
+        Play a shared meadow hotspot for everyone in the zone, and award any
+        <badges> it carries. Unshared multi-target hotspots also land here from
+        their sendToServer frames; a clientParm 5 one only wants the badge.
 
         The client keys hotspots by tagId rather than the config's `id`, and a
         shared one plays for nobody -- not even the fairy who clicked it --
@@ -669,12 +852,26 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             )
             return
 
-        if not hotspot.shared:
-            # Unshared hotspots are client-side; no honest client sends this.
+        # multi-target frames marked sendToServer report in whether shared or not
+        if not hotspot.shared and not meadow_xml.sendsToServer(hotspot.hotspotId):
             self.notify.warning(
                 f"setHotspotTriggered from {self.doId} for unshared hotspot "
                 f"{tagId} (id {hotspot.hotspotId}) in zone {self.zoneId}"
             )
+            return
+
+        if hotspot.isTalentSpot and not self.spendPixieDust(TALENT_SPOT_DUST_COST):
+            return
+
+        for event in hotspot.badgeEvents:
+            if (badgeId := badge_events.get_badge_for_hotspot_event(event)) is None:
+                self.notify.debug(f"hotspot {tagId} badge event {event!r} has no badge")
+                continue
+
+            self.air.badgeManager.d_giveBadge(self.doId, badgeId)
+
+        # client already played it locally and isn't waiting on an echo
+        if hotspot.skipsServerPlay:
             return
 
         frame = meadow_xml.PLAY_FROM_START if hotspot.playsFull else hotspotFrame
@@ -719,6 +916,49 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
     def b_setGold(self, gold: int) -> None:
         self.setGold(gold)
         self.d_setGold(gold)
+        self._shareGoldWithSiblings(gold)
+
+    def _shareGoldWithSiblings(self, gold: int) -> None:
+        # Gold is one wallet per account, not one per fairy -- that was the
+        # original design, and it only moved onto the fairy because an account
+        # could hold just one at the time. Now that an account can hold three,
+        # every fairy needs to agree. setGold is `db` (fairy.dc), so the
+        # broadcast above already persisted it to this fairy's own row; only
+        # one fairy is ever a live DistributedObject at a time, so the others
+        # get it written to their document directly rather than broadcast.
+        doc = self.air.mongoInterface.mongodb.fairies.find_one(
+            {"_id": self.doId}, {"accountId": 1, "ownerAccount": 1})
+        if not doc:
+            return
+
+        account = AccountControl.accountForFairyDoc(self.air, doc)
+        if not account:
+            return
+
+        for sibling in AccountControl.fairiesForAccount(self.air, account):
+            if sibling["_id"] != self.doId:
+                self.air.mongoInterface.updateField("fairies", "gold", sibling["_id"], gold)
+
+    def _reconcileSharedGold(self) -> None:
+        # Gold used to be tracked per fairy, so an account's three fairies can
+        # each be sitting on a different historical balance the first time
+        # this runs for them. Settle on the highest of the three -- nobody
+        # loses gold merging into one wallet -- and let b_setGold's fan-out
+        # (above) bring the others up to match.
+        doc = self.air.mongoInterface.mongodb.fairies.find_one(
+            {"_id": self.doId}, {"accountId": 1, "ownerAccount": 1})
+        if not doc:
+            return
+
+        account = AccountControl.accountForFairyDoc(self.air, doc)
+        if not account:
+            return
+
+        siblings = AccountControl.fairiesForAccount(self.air, account)
+        shared = max((s.get("gold", 0) or 0 for s in siblings), default=self.gold)
+
+        if shared != self.gold:
+            self.b_setGold(shared)
 
     def addGold(self, deltaGold: int) -> None:
         self.b_setGold(deltaGold + self.getGold())
@@ -726,7 +966,7 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
     def takeGold(self, deltaGold: int) -> bool:
         totalGold = self.gold
 
-        if deltaGold > totalGold:
+        if deltaGold < 0 or deltaGold > totalGold:
             return False
 
         self.b_setGold(self.gold - deltaGold)
@@ -768,7 +1008,8 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
 
     def tradeGoldForItem(self, amountToGive: int, invItemToGet: int, amountToGet: int) -> None:
         if self.takeGold(amountToGive):
-            if not self.air.inventoryManager.addIngredientsToPouch(self.doId, invItemToGet, amountToGet, -1):
+            if not self.air.inventoryManager.addIngredientsToPouch(self.doId, invItemToGet, amountToGet, -1,
+                                                                   fromTrade=True):
                 self.notify.warning("Failed to add ingredient %d to pouch!" % (invItemToGet))
                 return
 
@@ -786,7 +1027,7 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             return
 
         if not self.air.inventoryManager.removeIngredientsFromPouch(self.doId, invItemToGive, amountToGive):
-            print("tradeItem - Couldn't Remove Ingredients??")
+            print("tradeItemForGold - Couldn't Remove Ingredients??")
             return
 
         self.addGold(amountToGet)
@@ -801,10 +1042,11 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
 
     def tradeItem(self, invItemToGive: int, amountToGive: int, invItemToGet: int, amountToGet: int) -> None:
         if not self.air.inventoryManager.removeIngredientsFromPouch(self.doId, invItemToGive, amountToGive):
-            print("tradeItemForGold - Couldn't Remove Ingredients??")
+            print("tradeItem - Couldn't Remove Ingredients??")
             return
 
-        if not self.air.inventoryManager.addIngredientsToPouch(self.doId, invItemToGet, amountToGet, -1):
+        if not self.air.inventoryManager.addIngredientsToPouch(self.doId, invItemToGet, amountToGet, -1,
+                                                               fromTrade=True):
             self.notify.warning("Failed to add ingredient %d to pouch!" % (invItemToGet))
             return
 
@@ -869,6 +1111,14 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         self.b_setFairyDNA(tuple(dna))
         self.redrawFairy()
         del self._originalDNA[slotIndex]
+
+    def _endSweets(self) -> None:
+        for slotIndex in list(self._originalDNA):
+            taskMgr.remove(f"DNARestore-{self.doId}-{slotIndex}")
+            self._restoreDNA(slotIndex)
+
+        taskMgr.remove(f"AuraRemover-{self.doId}")
+        taskMgr.remove(f"InvisRemover-{self.doId}")
 
     def _restoreDNATask(self, task):
         if not self.isDeleted() and task.slotIndex in self._originalDNA:
@@ -945,8 +1195,10 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             handler = getattr(self, f"_handle{sweet_type.capitalize()}Sweet")
             handler(itemId)
 
-        elif baked["bakedType"] in ("cookie", "cupcake"):
-            # Stubbed while PIXIE_POWER_ENABLED is False; see _grantPixiePower.
+        elif baked["bakedType"] == "cupcake":
+            self._grantPartyPixiePower(baked["pixiePower"])
+
+        elif baked["bakedType"] == "cookie":
             self._grantPixiePower(baked["pixiePower"])
 
         self.sendUpdate("setItemEvent", [itemId, amount, 0, 0])
@@ -985,6 +1237,14 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
     def getExperiencePoints(self) -> int:
         return self.experiencePoints
 
+    def levelUpRequest(self) -> None:
+        # the client's level-up panel asking for the level its bar has earned
+        sender = self.air.getAvatarIdFromSender()
+        if sender != self.doId:
+            print(f"[XP] levelUpRequest for {self.doId} from {sender}, ignoring")
+            return
+        self.air.experienceManager.handleLevelUpRequest(self)
+
     def d_setMute(self, mute: int) -> None:
         # A courtesy, not a gag: it grays their input; setTalk still flows.
         self.sendUpdateToAvatarId(self.doId, "setMute", [mute])
@@ -1002,21 +1262,103 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
     def getPixiePower(self) -> int:
         return self.pixiePower
 
-    def _grantPixiePower(self, amount: int) -> None:
-        """Restore pixie power from eating a cookie or cupcake.
+    def getPixieDustCap(self) -> int:
+        """The most pixie dust this fairy can hold.
 
-        Stubbed: while PIXIE_POWER_ENABLED is False this works out the intended
-        new total but neither persists nor broadcasts it, so behavior is
-        unchanged. Everything else is wired, so enabling the economy later is
-        just flipping the flag.
+        setPixiePower is how much they have, never how much they can hold: the
+        client sizes its own meter from xpConfig.xml with
+        ExperienceManager.getMemberDustForLevel(talentLevel) (PixieDustMeter),
+        and setLevel is exactly the talentLevel it means. Reading the same table
+        from XPRewardsService keeps the bar we fill and the bar they see the
+        same one. (basicDust and memberDust happen to match at all 28 levels,
+        but the membership is passed through anyway rather than assumed.)
         """
-        # TODO: clamp to the real maximum once the PixiePower rules are settled.
-        newPower = self.getPixiePower() + amount
+        return self.air.experienceManager.rewards.getDustCap(self.getLevel(), self.isPaid())
 
+    def _grantPixiePower(self, amount: int) -> None:
+        """Restore pixie power from eating a cookie or cupcake."""
         if not PIXIE_POWER_ENABLED:
             return
 
-        self.b_setPixiePower(newPower)
+        self.addPixieDust(amount)
+
+    def _grantPartyPixiePower(self, amount: int) -> None:
+        # a cupcake feeds the whole wilderness party, not just the eater
+        wilderness = self._getWilderness()
+        if wilderness is None:
+            self._grantPixiePower(amount)
+            return
+
+        for avId in set(wilderness.activeFairies) | {self.doId}:
+            av = self.air.doId2do.get(avId)
+            # members on another district aren't in this instance to be fed
+            if isinstance(av, DistributedFairyPlayerAI):
+                av._grantPixiePower(amount)
+
+    def _getWilderness(self):
+        for wilderness in self.air.wildernessInstances.values():
+            if self.doId in wilderness.activeFairies:
+                return wilderness
+        return None
+
+    def addPixieDust(self, amount: int) -> None:
+        """Top a fairy up, never past what they can hold."""
+        if amount <= 0:
+            return
+
+        self.b_setPixiePower(min(self.getPixiePower() + amount, self.getPixieDustCap()))
+
+    def spendPixieDust(self, amount: int) -> bool:
+        """Charge a fairy for something, or say they cannot afford it.
+
+        The client pre-checks every cost against pixieDustAmount and shows its
+        own "you need more Pixie Dust" panel, so a refusal here is a stale panel
+        or a request that never went through one.
+        """
+        if amount <= 0:
+            return True
+
+        if not PIXIE_POWER_ENABLED:
+            return True
+
+        if self.getPixiePower() < amount:
+            self.notify.warning(
+                f"fairy {self.doId} cannot afford {amount} pixie dust "
+                f"(has {self.getPixiePower()})")
+            return False
+
+        self.b_setPixiePower(self.getPixiePower() - amount)
+        return True
+
+    def loadPixieDust(self) -> None:
+        """Settle a fairy's dust at login.
+
+        setPixiePower is a db field, so what they had is already on the object
+        by the time this runs -- but it is stored against a cap that moves with
+        their level, and fairy.dc hands a brand new fairy a default that has
+        nothing to do with either. Clamping here is what stops a meter drawn
+        past its own end.
+        """
+        if not PIXIE_POWER_ENABLED:
+            return
+
+        cap = self.getPixieDustCap()
+        dust = max(0, min(self.getPixiePower(), cap))
+
+        self.b_setPixiePower(dust)
+
+    def setLastMeadow(self, zoneId: int) -> None:
+        self.lastMeadow = zoneId
+
+    def getLastMeadow(self) -> int:
+        return self.lastMeadow
+
+    def d_setLastMeadow(self, zoneId: int) -> None:
+        self.sendUpdateToAvatarId(self.doId, "setLastMeadow", [zoneId])
+
+    def b_setLastMeadow(self, zoneId: int) -> None:
+        self.setLastMeadow(zoneId)
+        self.d_setLastMeadow(zoneId)
 
     def setHomeType(self, homeType: int, homeSubType: int = 0) -> None:
         self.homeType = homeType
@@ -1043,6 +1385,201 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             if talent is not None:
                 return talent
         return self.fairyDNA.talent
+
+    # ════════════════════════════════════════════════════════════════════════ #
+    #                                 Garden                                   #
+    # ════════════════════════════════════════════════════════════════════════ #
+
+    def setGardenType(self, gardenType: int) -> None:
+        self.gardenType = gardenType
+
+    def getGardenType(self) -> int:
+        return self.gardenType
+
+    def d_setGardenType(self, gardenType: int) -> None:
+        self.sendUpdateToAvatarId(self.doId, "setGardenType", [gardenType])
+
+    def b_setGardenType(self, gardenType: int) -> None:
+        self.setGardenType(gardenType)
+        self.d_setGardenType(gardenType)
+
+    def _defaultGardenType(self) -> int:
+        # Which garden they've bought, and so which scene -- and how many plots
+        # -- they get. The client reads a 0 as the first garden either way.
+        doc = self.air.mongoInterface.mongodb.fairies.find_one(
+            {"_id": self.doId}, {"gardenType": 1})
+
+        return (doc or {}).get("gardenType") or GardenData.DEFAULT_GARDEN_TYPE
+
+    def d_setGardenState(self) -> None:
+        """Tell the owner how every plot of their garden is doing.
+
+        This is what puts the "something in your garden needs you" prompt up
+        (PlantManager.setPlotStates), so it is read out of the database rather
+        than off the live plots: the fairy is usually nowhere near their garden
+        when they want to know, and the plots only exist while somebody is.
+
+        gardenState carries none of the routing keywords in fairy.dc, so it goes
+        straight to the owner's channel -- see sendQuestHistory for the same
+        trap.
+        """
+        doc = self.air.mongoInterface.mongodb.fairies.find_one(
+            {"_id": self.doId}, {"gardenPlots": 1})
+
+        state = []
+
+        for record in (doc or {}).get("gardenPlots", []):
+            seed = GardenData.getSeed(record.get("seedId", 0))
+            plant = seed.plant(record.get("plantId", 0)) if seed else None
+
+            # struct GardenState: plotNum, plantId, seedId, stage, stages,
+            # tendingNeeded, skillNeeded, endDateTime, wiltDelay, stageDuration.
+            state.append((
+                record.get("plotNum", 0),
+                record.get("plantId", 0),
+                record.get("seedId", 0),
+                record.get("stage", 0),
+                plant.stages if plant else 0,
+                record.get("tendingNeeded", GardenData.NOTHING_NEEDED),
+                record.get("skillNeeded", GardenData.NOTHING_NEEDED),
+                record.get("stageStart", 0),
+                GardenData.wiltDelay(),
+                seed.stageDuration(plant) if seed and plant else 0,
+            ))
+
+        self.sendUpdateToAvatarId(self.doId, "gardenState", [state])
+
+    # ════════════════════════════════════════════════════════════════════════ #
+    #                              Animal Friend                               #
+    # ════════════════════════════════════════════════════════════════════════ #
+
+    def refreshPet(self, pet: dict | None = None, toOwner: bool = False) -> None:
+        # pushes the pet to its owner and the zone, send it after every change so the results screens can compare
+        # toOwner on (re)generate also sends setPetDNA straight to the owner, a zone broadcast can miss a reconnect
+        if pet is None:
+            pet = pet_state.loadPetAndApplyDecay(self.air, self.doId)
+
+        followingDNA = pet_state.petDNATuple(pet) if pet_state.isPetFollowingOwner(pet) \
+            else list(pet_state.EMPTY_PET_DNA)
+
+        justReleased = bool(pet) and pet.get("status") == pet_state.ANIMAL_FRIEND_RELEASED and not toOwner
+
+        self.sendUpdate("setPetDNA", [followingDNA])
+        if toOwner or justReleased:
+            self.sendUpdateToAvatarId(self.doId, "setPetDNA", [followingDNA])
+
+        # only with a pet, an all-zero detail reads as a starving pet to doEmoteChecks
+        if pet_state.hasPet(pet):
+            self.sendUpdateToAvatarId(self.doId, "setPetDetail", [pet_state.petDetailTuple(pet)])
+        elif pet and pet.get("status") == pet_state.ANIMAL_FRIEND_RELEASED and not toOwner:
+            # elixa's release screen waits for a detail too, never on login or doEmoteChecks trips
+            self.sendUpdateToAvatarId(self.doId, "setPetDetail", [pet_state.releasedDetailTuple(pet)])
+
+    def setPetFeed(self, ownerId: int, foodId: int, amount: int) -> None:
+        # FeedPetPanel sends the owner of the pet being fed, a friend's pet is fed from the feeder's own pouch
+        # a home food bowl feeds for free, and says so by adding a large constant to the amount
+        free = amount >= pet_state.FREE_FEED_MODIFIER
+        if free:
+            amount -= pet_state.FREE_FEED_MODIFIER
+
+        pet = pet_state.loadPetAndApplyDecay(self.air, ownerId)
+        if not pet_state.hasPet(pet):
+            return
+
+        species = pet_xml.getSpecies(pet["itemId"])
+        if species is None or foodId != species.favFood:
+            self.notify.warning(
+                f"{self.doId} tried to feed item {foodId} to a {pet['itemId']}")
+            return
+
+        # the client caps its slider at foodToFill, so anything above that is not a real request
+        amount = min(amount, pet_state.foodToFill(pet))
+        if amount < 1:
+            return
+
+        if not free:
+            if not self.air.inventoryManager.removeIngredientsFromPouch(self.doId, foodId, amount):
+                return
+            self.d_syncPouchAfterChanges()
+
+        pet_state.feedPet(pet, amount)
+        pet_state.savePet(self.air, ownerId, pet)
+
+        if ownerId == self.doId:
+            # FeedPetPanel pops the results screen off this detail update
+            self.refreshPet(pet)
+            return
+
+        # the owner may be on another district, the save is what counts and they are told after
+        owner = self.air.doId2do.get(ownerId)
+        if owner is not None and hasattr(owner, "refreshPet"):
+            owner.refreshPet(pet)
+        else:
+            self.air.d_petStateChanged(ownerId)
+
+    def healPetAndRefresh(self) -> bool:
+        pet = pet_state.loadPetAndApplyDecay(self.air, self.doId)
+        if not pet_state.hasPet(pet):
+            return False
+
+        pet_state.healPet(pet)
+        pet_state.savePet(self.air, self.doId, pet)
+        self.refreshPet(pet)
+        return True
+
+    def setPetGameScore(self, gameId: int, score: int, levelId: int) -> None:
+        # The microgame's end screen waits on a fresh setPetDetail before it shows
+        # the results, so one always goes out, even when the pet is too hungry or
+        # ill to gain happiness (the results panel explains that case itself).
+        pet = pet_state.loadPetAndApplyDecay(self.air, self.doId)
+        if not pet_state.hasPet(pet):
+            return
+
+        if score > 0:
+            pet_state.addHappiness(pet, pet_state.HAPPINESS_PER_PLAY)
+            pet_state.savePet(self.air, self.doId, pet)
+
+        self.refreshPet(pet)
+
+    def getPlayerStruct(self) -> list:
+        """This fairy as a PlayerStruct, for matchmaker player lists."""
+        return [
+            self.doId,                       # fairyId
+            self.DISLid,                     # DISLid
+            self.air.districtId,             # district
+            self.zoneId,                     # zone
+            self.name,                       # name
+            self.DISLname,                   # DISLname
+            int(self.fairyDNA.talent or 0),  # talentId
+            int(self.access or 0),           # access
+            int(self.level or 0),            # level
+            0,                               # place
+        ]
+
+    def requestMatchMaker(self, adventureId: int, questId) -> None:
+        avId = self.air.getAvatarIdFromSender()
+        if avId != self.doId:
+            self.notify.warning(
+                f"requestMatchMaker sender {avId} != avatar {self.doId}")
+            return
+
+        # A minigame match id (below IDS_PER_TYPE) is a party game the host picked in
+        # their party panel; the house they're in runs its lobby.
+        if 0 <= adventureId < PartyConstants.IDS_PER_TYPE:
+            realm = self.air.homeRealmForOwner(self.currentHomeOwner)
+            if realm is None:
+                self.notify.warning(
+                    f"requestMatchMaker for party game {adventureId} from {avId}, who isn't in a home")
+                return
+
+            realm.startPartyGame(avId, adventureId)
+            return
+
+        # Otherwise they picked an adventure in the AdventureChooser. Forward to the
+        # WildernessGuardian, which finds/creates a lobby for it.
+        questTuple = list(questId) if questId is not None else [-1, -1]
+        self.air.sendWildernessMatchRequest(
+            avId, adventureId, questTuple, self.getPlayerStruct())
 
     def requestFairyInfo(self, fairyId: int, unk: int) -> None:
         from game.fairies.ai.DatabaseObject import DatabaseObject
@@ -1152,7 +1689,7 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
 
         from game.fairies.fairy.DistributedFairyPlayerAI import DistributedFairyPlayerAI
 
-        def sendResponse(parentId: int, zoneId: int, roomId: int) -> None:
+        def sendResponse(parentId: int, zoneId: int, roomId: int, inTransit: bool = False) -> None:
             """
             Answer a fly-to request, saying where the target is and if they can
             be reached.
@@ -1167,7 +1704,12 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             the client feeds it into its own dispatchRoomID, so a bogus value
             gets stamped on everything that fairy places until they next fly.
             """
-            available: bool = not ZoneConstants.isUnflyableActivityZone(zoneId)
+            available: bool = not ZoneConstants.isUnflyableActivityZone(zoneId) and not inTransit
+
+            # a quest gated zone needs one of its key badges, the same "can't get there" answer as a full realm
+            keys = ZoneConstants.ZONE_KEY_BADGES.get(zoneId)
+            if available and keys and not badge_state.get_earned_badge_ids(self.air, self.doId, keys):
+                available = False
 
             if available and self.isRealmCapacityBlocked(parentId):
                 # The shard chooser grays full realms out; this catches leaks.
@@ -1191,11 +1733,26 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
                 roomId
             ])
 
+            # the target's client turns this into the "is flying to you" alert
+            if available and fairyId != self.doId:
+                # addressed to the target's own object, like receivePartyInvite: an update
+                # addressed to ours has nothing to land on in their client
+                self.air.sendUpdateToDoId(
+                    "DistributedFairyPlayer", "teleportRequest", fairyId, [self.doId],
+                    channelId=self.GetPuppetConnectionChannel(fairyId))
+
+        if AccountControl.hasIgnored(self.air, fairyId, self.getDISLid()):
+            self.sendUpdateToAvatarId(self.doId, "teleportResponse", [fairyId, False, 0, 0, ROOM_TYPE_HOME])
+            return
+
         fairy = self.air.getDo(fairyId)
 
         if fairy:
             # Present on this shard -- read both off the live object.
-            sendResponse(fairy.parentId, fairy.zoneId, fairy.roomID)
+            # still loading into a meadow, the zone they asked for is not the one they have reported being in
+            reported = getattr(fairy, "actualZoneId", None)
+            sendResponse(fairy.parentId, fairy.zoneId, fairy.roomID,
+                         inTransit=reported is not None and reported != fairy.zoneId)
             return
 
         # The room type lives on the object, not in the OTP location record.
@@ -1223,12 +1780,22 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
         db.dclass = self.air.dclassesByName[self.__class__.__name__]
         db.getFields(["setRoomID"])
 
+    def teleportResponseTo(self, fairyId: int, status: int) -> None:
+        # the target answers the alert above, the requester already has their response
+        pass
+
+    def setSCEmote(self, unused: int, emoteId: int) -> None:
+        if self.air.emoteBadges is not None and not getattr(self, "famousFairyId", 0):
+            self.air.emoteBadges.emoted(self.doId, getattr(self, "actualZoneId", 0), emoteId)
+
     def setWhisperSCEmoteTo(self, toId: int, emoteId: int) -> None:
-        channelId = self.GetPuppetConnectionChannel(toId)
+        if AccountControl.hasIgnored(self.air, toId, self.getDISLid()):
+            return
 
-        fromId = self.doId
-
-        self.air.sendUpdateToChannelFrom(self, channelId, "setWhisperSCEmoteFrom", fromId, [fromId, emoteId])
+        # addressed to the recipient's own object, an update addressed to ours has nothing to land on in their client
+        self.air.sendUpdateToDoId(
+            "DistributedFairyPlayer", "setWhisperSCEmoteFrom", toId, [self.doId, emoteId],
+            channelId=self.GetPuppetConnectionChannel(toId))
 
     def removeFromInventory(self, invId, itemId):
         """
@@ -1299,9 +1866,21 @@ class DistributedFairyPlayerAI(DistributedFairyBaseAI):
             self.sendUpdateToAvatarId(self.doId, "setGlobalPurchase", [0])
             return
 
+        # Nothing to heal means nothing to sell.
+        if itemId == INSTA_HEAL_ID and not pet_state.hasPet(pet_state.loadPet(self.air, self.doId)):
+            self.sendUpdateToAvatarId(self.doId, "setGlobalPurchase", [0])
+            return
+
         # The client always displays goldPrice, so charge that to stay in sync.
         cost = purchase.goldPrice * amount
         if not self.takeGold(cost):
+            self.sendUpdateToAvatarId(self.doId, "setGlobalPurchase", [0])
+            return
+
+        if itemId == INSTA_HEAL_ID and not self.healPetAndRefresh():
+            # The pet went away between the check above and here. Don't keep the
+            # money for something we didn't do.
+            self.addGold(cost)
             self.sendUpdateToAvatarId(self.doId, "setGlobalPurchase", [0])
             return
 

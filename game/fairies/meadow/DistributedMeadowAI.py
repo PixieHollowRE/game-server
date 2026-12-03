@@ -3,6 +3,7 @@ from direct.distributed.DistributedObjectAI import DistributedObjectAI
 from direct.task import Task
 from direct.task.TaskManagerGlobal import taskMgr
 
+from game.fairies.ai import ZoneConstants as zc
 from game.fairies.fairy.structs.HotspotState import HotspotState
 from game.fairies.meadow import meadow_xml
 from game.fairies.meadow.meadow_xml import PLAY_AT_OFFSET
@@ -120,6 +121,19 @@ class DistributedMeadowAI(DistributedObjectAI):
 
         return f"play on from frame {frame}"
 
+    def rememberLastMeadow(self, avId: int) -> None:
+        """Nothing was ever setting setLastMeadow, so it sat at 0 for everyone.
+        The client reads it for the "travel back to ..." line on the wilderness
+        congratulations screen (which came out blank) and as the fallback for
+        where a teleport should land."""
+        if self.zoneId not in zc.MEADOW_ZONES_LIST:
+            return
+        avatar = self.air.doId2do.get(avId)
+        if avatar is None or not hasattr(avatar, "b_setLastMeadow"):
+            return
+        if avatar.getLastMeadow() != self.zoneId:
+            avatar.b_setLastMeadow(self.zoneId)
+
     def requestHotspotStates(self) -> None:
         # DistributedMeadow.afterGenerate asks for this the moment the zone comes
         # up, before the hotspot movieclips have finished loading -- MeadowView
@@ -130,6 +144,8 @@ class DistributedMeadowAI(DistributedObjectAI):
         if not avId:
             self.notify.warning("requestHotspotStates from an unknown sender")
             return
+
+        self.rememberLastMeadow(avId)
 
         states = []
         for tagId, frame in self.hotspotFrames.items():

@@ -9,10 +9,11 @@ class FairiesMagicWordManagerAI(DistributedObjectAI):
     """
     The server end of the client's LiveMod developer console.
 
-    setMagicWord is `clsend`, so anything with a socket can call it. The avatar
-    class is what says who is allowed to: FairyClient.lua activates a staff login
-    as DistributedFairyGM and everyone else as DistributedFairyPlayer, so a
-    non-GM asking for a magic word is a modified client and is refused here.
+    setMagicWord is `clsend`, so anything with a socket can call it. What says who
+    is allowed to is the account's tier, broadcast at login and held in the
+    repository's accountMap, so a staff member playing as an ordinary fairy
+    (gm-mode off) keeps their magic words. Anyone else is a modified client and is
+    refused here.
     """
 
     notify = directNotify.newCategory("FairiesMagicWordManagerAI")
@@ -39,9 +40,9 @@ class FairiesMagicWordManagerAI(DistributedObjectAI):
             self.notify.warning(f"setMagicWord from unknown avatar {senderId}")
             return
 
-        if not isinstance(av, DistributedFairyGMAI):
+        if not isinstance(av, DistributedFairyGMAI) and not self.air.isStaff(av.DISLid):
             self.notify.warning(
-                f"setMagicWord from non-GM {senderId} ({av.getName()!r}): {magicWord!r}"
+                f"setMagicWord from non-staff {senderId} ({av.getName()!r}): {magicWord!r}"
             )
             return
 
@@ -53,9 +54,9 @@ class FairiesMagicWordManagerAI(DistributedObjectAI):
             response = f"error: {e}"
             self.notify.warning(f"magic word {magicWord!r} from {senderId}: {e}")
 
-        # The client only writes this to its debug log, so it is a status line
-        # for whoever is watching the console rather than anything the game
-        # reacts to.
+        # The client only writes this to its debug log, so it is also logged here
+        # where it is easier to read.
+        self.notify.info(f"magic word response to {senderId}: {response}")
         self.sendUpdateToAvatarId(senderId, "setMagicWordResponse", [response])
 
     def setID(self, identifier: int) -> None:

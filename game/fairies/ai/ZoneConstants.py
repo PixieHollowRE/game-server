@@ -180,6 +180,13 @@ def isUnflyableActivityZone(zoneId: int) -> bool:
         or isHomePreviewZone(zoneId)
     )
 
+# the key badges that let a fairy into a quest gated zone, any one of them will do
+ZONE_KEY_BADGES: dict[int, frozenset[int]] = {
+    LIZZYS_HOUSE: frozenset({10925}),
+    ICE_PALACE: frozenset({10944, 11056, 11173}),
+    MERMAID_GROTTO: frozenset({10967, 11083, 11196}),
+}
+
 # SHOPS
 BELLAS_BAUBLES = 110000
 GARDEN_SUPPLY = 110001

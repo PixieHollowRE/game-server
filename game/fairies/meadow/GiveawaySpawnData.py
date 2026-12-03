@@ -54,7 +54,15 @@ class GiveawayDef:
 
     members_only: bool = False
 
-    # Reward dye as colorAssets color_id; 0 on a colorable item comes out gray
+    # Stands in the meadow only while this holiday tag is live (holidays.json); "" is year round
+    holiday_tag: str = ""
+
+    # The colors the reward is dyed when it lands in the fairy's inventory,
+    # as color_id from colorAssets.xml. A colorable item stored with 0 comes
+    # out gray ("This Color Does Not Exist"), so anything the fairy wears or
+    # puts in a room wants real values here; badges and pouch items ignore them.
+    # There is no way to read an item's palette off the XML in this repo, so
+    # like the reward pairing itself these are picked by hand.
     reward_color1: int = 0
     reward_color2: int = 0
 
@@ -92,6 +100,8 @@ class GiveawayPlacement:
 PUMPKIN_ART_ID = 15128
 PUMPKIN_EVENT_ID = 20120802  # removes the pinwheel backdrop, like the two fish
 
+MASQUERADE_TAG = "Meadow_Masquerade2012"
+
 PUMPKIN_ORANGE = 30
 ELECTRIC_ORANGE = 196
 VIDIA_BLACK = 191
@@ -101,7 +111,7 @@ def _pumpkin(reward_item_id: int, display_name: str, **fields) -> GiveawayDef:
     return GiveawayDef(
         PUMPKIN_ART_ID, display_name, reward_item_id,
         claim_id=reward_item_id, phrase_only=True, event_id=PUMPKIN_EVENT_ID,
-        **fields,
+        holiday_tag=MASQUERADE_TAG, **fields,
     )
 
 
@@ -113,9 +123,9 @@ GIVEAWAY_DEFS: dict[int, GiveawayDef] = {
         #GiveawayDef(15084, "Camp Sign Up", 11234),
 
         #GiveawayDef(15235, "Rubber Ducky Tube", 655,
-        #            reward_color1=228,   # Duckbill Orange
-        #            reward_color2=226),  # Goldenrod Yellow
-        GiveawayDef(15191, "Candy Corn Silly Sweet", 22570),
+        #reward_color1=228,   # Duckbill Orange
+        #reward_color2=226),  # Goldenrod Yellow
+        GiveawayDef(15191, "Candy Corn Silly Sweet", 22570, holiday_tag=MASQUERADE_TAG),
 
         _pumpkin(89014, "Autumn Masquerade Dye Seeds"),
         _pumpkin(2227, "Jack o' Lantern Headpiece",
@@ -138,7 +148,6 @@ GIVEAWAY_DEFS: dict[int, GiveawayDef] = {
     )
 }
 
-# Pumpkin x,y: center of its body (see TrickOrTreat.PUMPKIN_BODIES), not the hotspot corner
 PLACEMENTS: tuple[GiveawayPlacement, ...] = (
     #GiveawayPlacement(15122, zc.SUNFLOWER_GULLY, 85, 1500),
     #GiveawayPlacement(15010, zc.HAVENDISH_SQUARE, 1220, 1430),

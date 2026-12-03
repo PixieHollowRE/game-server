@@ -1,32 +1,30 @@
-"""
-The magic word dispatch table, and the context a handler is given.
-
-A handler is a plain function registered with @command. It receives a Context
-and returns a string, which is sent back to the GM's client as
-setMagicWordResponse -- the Flash client only writes that to its debug log
-(FairiesMagicWordManager.setMagicWordResponse), so it is a log line, not a
-player-facing message, and can say whatever is most useful when a command
-misbehaves.
-
-Anything a handler cannot do raises MagicWordError; the manager turns that into
-the same response channel rather than letting it reach the district's reader
-loop. Nothing else is caught, so a genuine bug still surfaces as a traceback.
-"""
-
 from __future__ import annotations
 
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from game.fairies.ai import AccountControl, StaffTiers
+
 
 class MagicWordError(Exception):
-    """
-    A command that cannot be carried out as asked.
+    pass
+# Where a command has to run, for the GM-portal queue (game/fairies/magicwords/
+# queue.py). SCOPE_GLOBAL is claimed by the uberdog, a singleton so there is no
+# race; SCOPE_DISTRICT is claimed by whichever district actually holds the
+# command's target fairy in its doId2do. Almost every command acts on a
+# specific fairy, so district is the default -- global is only for things with
+# no live-object target at all (an account-level lookup, a ban).
+SCOPE_GLOBAL = "global"
+SCOPE_DISTRICT = "district"
+SCOPE_ANY = "any"
+SCOPE_ANY_DISTRICT = "anydistrict"
 
-    The message goes straight to the GM, so write it for a person: "no fairy
-    named Rosetta Sparkle Dust", not a repr.
-    """
+CATEGORY_MODERATION = "moderation"
+CATEGORY_ACCOUNTS = "accounts"
+CATEGORY_DEBUG = "debug"
+CATEGORY_PUPPETS = "puppets"
+CATEGORIES = (CATEGORY_MODERATION, CATEGORY_ACCOUNTS, CATEGORY_DEBUG, CATEGORY_PUPPETS)
 
 
 @dataclass(frozen=True)
@@ -34,23 +32,47 @@ class Command:
     name: str
     usage: str
     handler: Callable[["Context"], str | None]
+    tier: str
+    scope: str
+    targetArgCount: int | None = None
+    requiredTargetIndex: int | None = None
+    category: str = CATEGORY_DEBUG
+    description: str = ""
+    hidden: bool = False
+    targetOf: Callable[[list[str]], str | None] | None = None
 
 
 _COMMANDS: dict[str, Command] = {}
 
 
-def command(name: str, usage: str = ""):
-    """
-    Register a magic word handler.
-
-    `usage` is shown when the arguments don't add up, so spell out the argument
-    names: "give-badge <badgeId> <fairy>".
-    """
+def command(name: str, usage: str = "", tier: str = StaffTiers.ADMINISTRATOR,
+           scope: str = SCOPE_DISTRICT, targetArgCount: int | None = None,
+           requiredTargetIndex: int | None = None, category: str = CATEGORY_DEBUG,
+           description: str = "", hidden: bool = False,
+           targetOf: Callable[[list[str]], str | None] | None = None):
     def register(handler: Callable[["Context"], str | None]) -> Callable:
         if name in _COMMANDS:
             raise ValueError(f"magic word {name!r} is already registered")
 
-        _COMMANDS[name] = Command(name, usage or name, handler)
+        allowedTiers = (StaffTiers.MODERATOR, StaffTiers.ADMINISTRATOR)
+        if hidden:
+            allowedTiers += (StaffTiers.PLAYER,)
+
+        if tier not in allowedTiers:
+            raise ValueError(f"magic word {name!r} has an unusable tier {tier!r}")
+
+        if scope not in (SCOPE_GLOBAL, SCOPE_DISTRICT, SCOPE_ANY, SCOPE_ANY_DISTRICT):
+            raise ValueError(f"magic word {name!r} has an unusable scope {scope!r}")
+
+        if category not in CATEGORIES:
+            raise ValueError(f"magic word {name!r} has an unusable category {category!r}")
+
+        if targetArgCount is not None and requiredTargetIndex is not None:
+            raise ValueError(f"magic word {name!r} can't set both targetArgCount and requiredTargetIndex")
+
+        _COMMANDS[name] = Command(
+            name, usage or name, handler, tier, scope, targetArgCount, requiredTargetIndex,
+            category, description, hidden, targetOf)
         return handler
 
     return register
@@ -64,14 +86,69 @@ def names() -> list[str]:
     return sorted(_COMMANDS)
 
 
-class Context:
-    """
-    Everything a handler is allowed to know about the command it is running.
+def snapshot() -> list[dict]:
+    return [
+        {"name": cmd.name, "usage": cmd.usage, "tier": cmd.tier, "scope": cmd.scope,
+         "category": cmd.category, "description": cmd.description}
+        for cmd in (get(name) for name in names())
+        if not cmd.hidden
+    ]
 
-    `avatar` is the GM who typed it -- already looked up and known to be on this
-    district, so handlers never have to re-check it. `args` is the command split
-    on whitespace with the command name dropped.
-    """
+
+def targetToken(cmd: Command, args: list[str]) -> str | None:
+    if cmd.targetOf is not None:
+        return cmd.targetOf(args)
+
+    if cmd.requiredTargetIndex is not None:
+        if len(args) > cmd.requiredTargetIndex:
+            return " ".join(args[cmd.requiredTargetIndex:])
+        return None
+
+    if cmd.targetArgCount is not None:
+        if len(args) > cmd.targetArgCount:
+            return args[cmd.targetArgCount]
+        return None
+
+    return None
+
+
+def splitOn(args: list[str], word: str) -> tuple[list[str], list[str]] | None:
+    lowered = [arg.lower() for arg in args]
+    if word not in lowered:
+        return None
+    index = lowered.index(word)
+    return args[:index], args[index + 1:]
+
+
+def resolveFairyToken(air, token: str) -> int:
+
+    if token.isdigit():
+        doId = int(token)
+
+        if not air.mongoInterface.mongodb.fairies.find_one({"_id": doId}, {"_id": 1}):
+            raise MagicWordError(f"no fairy with doId {doId}")
+
+        return doId
+
+    # Names are stored as typed; match without case so a GM doesn't have to
+    # guess it. Anchored so "Rose" can't pick up "Rosetta". Fairies may share a
+    # name, so more than one match is an error and not a coin flip, and a
+    # soft-deleted fairy isn't reachable by name (its doId still is).
+    matches = list(air.mongoInterface.mongodb.fairies.find(
+        {"name": {"$regex": f"^{re.escape(token)}$", "$options": "i"}, "deleted": {"$ne": True}},
+        {"_id": 1, "ownerAccount": 1, "accountId": 1, "level": 1},
+    ).limit(6))
+
+    if not matches:
+        raise MagicWordError(f"no fairy named {token!r}")
+
+    if len(matches) > 1:
+        raise MagicWordError(AccountControl.ambiguousNameMessage(token, matches))
+
+    return matches[0]["_id"]
+
+
+class Context:
 
     def __init__(self, air, avatar, name: str, args: list[str], zoneId: int) -> None:
         self.air = air
@@ -79,6 +156,13 @@ class Context:
         self.name = name
         self.args = args
         self.zoneId = zoneId
+
+    @property
+    def tier(self) -> str:
+        queuedTier = getattr(self.avatar, "queuedTier", None)
+        if queuedTier is not None:
+            return queuedTier
+        return self.air.getAccountType(self.avatar.getDISLid())
 
     @property
     def usage(self) -> str:
@@ -111,12 +195,6 @@ class Context:
         return self.intArg(index)
 
     def tail(self, index: int) -> str:
-        """
-        Everything from `index` on, rejoined.
-
-        Fairy names have spaces in them ("Rosetta Sparkle Dust"), so every
-        command that names one takes it last and reads it through here.
-        """
         if index >= len(self.args):
             self.fail(f"not enough arguments -- usage: {self.usage}")
 
@@ -125,42 +203,9 @@ class Context:
     # ── other fairies ─────────────────────────────────────────────────────── #
 
     def targetId(self, index: int) -> int:
-        """
-        Resolve the fairy named from `index` onwards to a doId.
-
-        Accepts a doId as well as a name, since a GM chasing a bug usually has
-        the doId in front of them and a name can be ambiguous.
-        """
-        token = self.tail(index)
-
-        if token.isdigit():
-            doId = int(token)
-
-            if not self.air.mongoInterface.mongodb.fairies.find_one({"_id": doId}, {"_id": 1}):
-                self.fail(f"no fairy with doId {doId}")
-
-            return doId
-
-        # Names are stored as typed; match without case so a GM doesn't have to
-        # guess it. Anchored so "Rose" can't pick up "Rosetta".
-        fairy = self.air.mongoInterface.mongodb.fairies.find_one(
-            {"name": {"$regex": f"^{re.escape(token)}$", "$options": "i"}},
-            {"_id": 1, "name": 1},
-        )
-
-        if not fairy:
-            self.fail(f"no fairy named {token!r}")
-
-        return fairy["_id"]
+        return resolveFairyToken(self.air, self.tail(index))
 
     def onlineTarget(self, index: int) -> object:
-        """
-        The same, but the fairy has to be generated on *this* district.
-
-        For anything that only makes sense against a live object -- muting,
-        forcing a spin. A fairy on another district is reported as offline
-        rather than silently ignored, because from here they are the same thing.
-        """
         doId = self.targetId(index)
         avatar = self.air.doId2do.get(doId)
 
@@ -169,14 +214,40 @@ class Context:
 
         return avatar
 
+    def fairyTarget(self, index: int) -> tuple[int, object | None]:
+        doId = self.targetId(index)
+        return doId, self.air.doId2do.get(doId)
+
+    def fairyNamed(self, token: str) -> tuple[int, object | None]:
+        doId = resolveFairyToken(self.air, token)
+        return doId, self.air.doId2do.get(doId)
+
+    def actingOn(self, requiredArgCount: int) -> object:
+        if len(self.args) > requiredArgCount:
+            token = self.arg(requiredArgCount)
+            if not token.isdigit():
+                self.fail(
+                    f"this command needs a fairy's doId, not a name (got {token!r}) -- "
+                    f"run 'whois {token}' to get their doId -- usage: {self.usage}"
+                )
+            return self.onlineTarget(requiredArgCount)
+
+        return self.avatar
+
+    def actingOnId(self, requiredArgCount: int) -> int:
+        if len(self.args) > requiredArgCount:
+            token = self.arg(requiredArgCount)
+            if not token.isdigit():
+                self.fail(
+                    f"this command needs a fairy's doId, not a name (got {token!r}) -- "
+                    f"run 'whois {token}' to get their doId -- usage: {self.usage}"
+                )
+            return self.targetId(requiredArgCount)
+
+        return self.avatar.doId
+
 
 def dispatch(air, avatar, magicWord: str, zoneId: int) -> str:
-    """
-    Run `magicWord` on behalf of `avatar` and return the reply for the GM.
-
-    Raises MagicWordError for anything the caller should report rather than log
-    as a fault -- an unknown command, bad arguments, a fairy who isn't there.
-    """
     parts = magicWord.split()
 
     if not parts:
@@ -188,6 +259,15 @@ def dispatch(air, avatar, magicWord: str, zoneId: int) -> str:
     if cmd is None:
         raise MagicWordError(f"unknown magic word {name!r}")
 
-    response = cmd.handler(Context(air, avatar, name, parts[1:], zoneId))
+    ctx = Context(air, avatar, name, parts[1:], zoneId)
+    tier = ctx.tier
+    
+    if StaffTiers.rank(tier) < StaffTiers.rank(cmd.tier):
+        raise MagicWordError(
+            f"{name} needs {cmd.tier}; this account is {tier}"
+            + (" -- log in again if you were just granted it" if tier == StaffTiers.PLAYER else "")
+        )
+
+    response = cmd.handler(ctx)
 
     return response if response is not None else f"{name}: ok"

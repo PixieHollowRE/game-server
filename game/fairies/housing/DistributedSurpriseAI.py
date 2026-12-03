@@ -14,17 +14,7 @@ SURPRISE_ITEM_ID_BY_TYPE = {
 
 
 class DistributedSurpriseAI(DistributedObjectAI):
-    """
-    AI half of the client's DistributedSurprise (dclass 74). Currently only used
-    for the home Post Office: when a fairy has postcards or gift sets waiting, one
-    of these is generated in their home realm (see FairiesHomeRealmAI) so the
-    owner sees the mailbox, opens it, and the client fetches/deletes the waiting
-    mail via web-api (FairiesMessageArchiveRequest / FairiesDeleteMessageRequest).
-
-    The item/postcard data does not travel through this object -- the client pulls
-    it over HTTP. This object only carries the mailbox's placement and its
-    open/closed state, and drives the open animation.
-    """
+    """ai half of the client's DistributedSurprise, the home post office mailbox"""
     notify = directNotify.newCategory("DistributedSurpriseAI")
 
     def __init__(self, air, typeId, x, y, itemId=None, restricted=0):
@@ -63,14 +53,10 @@ class DistributedSurpriseAI(DistributedObjectAI):
         self.sendUpdate("setState", [state])
 
     def openRequest(self, surpriseSet):
-        # The home owner triggered the closed mailbox. Opening it tells the client
-        # to play the animation and open the archive panel. `surpriseSet` is the
-        # client's BOGUS_SET sentinel and is unused.
+        # the owner opened the mailbox, play the animation and open the archive panel
         if self.state == SURPRISE_CLOSED:
             self.b_setState(SURPRISE_OPEN)
 
     def openComplete(self, surpriseSet):
-        # The owner finished viewing (and deleting) all their mail. The messages
-        # themselves were already removed via FairiesDeleteMessageRequest, so all
-        # that's left is to take the mailbox away until new mail arrives.
+        # the owner cleared their mail, take the mailbox away until more arrives
         self.requestDelete()

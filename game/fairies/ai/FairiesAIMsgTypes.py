@@ -28,7 +28,29 @@ FairiesAIMsgName2Id = {
     # A district AI announces its current headcount to the whole cluster, so
     # other district AIs and the RealmGuardian can make capacity decisions
     # about a district they do not host. See RealmPopulation.py.
-    'REALM_POPULATION_UPDATE': 20017}
+    'REALM_POPULATION_UPDATE': 20017,
+    # The district AI hosting a home realm tells the RealmGuardian that the
+    # owner's party started, changed (e.g. went public) or ended. The guardian
+    # needs it to send the party decorations in homeTeleportResponse.
+    'REALM_PARTY_UPDATE': 20018,
+    # The RealmGuardian asks the district AI hosting a home realm to end its
+    # party, because the owner has been away from home too long.
+    'REALM_PARTY_END_REQUEST': 20019,
+    # A district's DistributedFairyPlayerAI forwards a client's requestMatchMaker
+    # to the WildernessGuardian on the uberdog.
+    'WILDERNESS_MATCHMAKER_REQUEST': 20020,
+    # The WildernessGuardian asks the leader's district AI to build a
+    # DistributedWilderness instance; the district replies with the same id.
+    'WILDERNESS_GENERATE_REQUEST': 20021,
+    'WILDERNESS_GENERATE_RESPONSE': 20022,
+    # The PetMgr uberdog has changed a fairy's Animal Friend in the database and
+    # needs whichever district AI holds that avatar to re-push it. The pet's two
+    # client-facing fields (setPetDNA, setPetDetail) live on the avatar object,
+    # which only its AI can send on, but the messages that change them
+    # (PetMgr.setPetState and friends) are clsend to the uberdog.
+    'PET_STATE_CHANGED': 20030,
+    'ACCOUNT_SET_MUTE': 20040,
+    'ACCOUNT_SET_IGNORED': 20041}
 FairiesAIMsgId2Names = invertDictLossless(FairiesAIMsgName2Id)
 for name, value in list(FairiesAIMsgName2Id.items()):
     exec('%s = %s' % (name, value))

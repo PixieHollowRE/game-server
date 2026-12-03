@@ -1,5 +1,5 @@
 """
-Multiplayer bunch — a spawn stack that rewards everyone who joins in.
+Multiplayer bunch - a spawn stack that rewards everyone who joins in.
 
 Unlike a plain stack (collected instantly by whoever clicks first), a bunch runs
 a shared countdown. The first click starts the timer and adds that fairy to the
@@ -13,7 +13,7 @@ The client mirrors this formula in DistributedMultiplayerSpawnStack.multiplier
 to render the "item x N" bubble over each recipient, so the two must agree.
 
 Only ingredients with a bunch asset in spawnableAssets.xml <spawnableIdRemaps>
-can be spawned this way — the client remaps our itemID to the bunch art itself.
+can be spawned this way - the client remaps our itemID to the bunch art itself.
 We always broadcast the base ingredient ID; the remap is the client's job.
 """
 from direct.directnotify import DirectNotifyGlobal

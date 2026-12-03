@@ -12,6 +12,11 @@ from game.fairies.minigame import DistributedCraftingMinigameAI
 from game.fairies.minigame import DistributedMeadowGameAI
 from game.fairies.minigame import DistributedMatchGameAI
 from game.fairies.minigame import DistributedCrazyEightsAI
+from game.fairies.minigame import DistributedDerbyCartRacingAI
+from game.fairies.minigame import DistributedMultiplayerMinigameAI
+from game.fairies.minigame import DistributedRockPaperScissorsAI
+from game.fairies.minigame import DistributedSimoneSaysAI
+from game.fairies.minigame import DistributedPassPopCornAI
 from game.fairies.gateway import DistributedGatewayAI
 from game.fairies.uberdog import FairiesBadgeManagerUD
 from game.fairies.ai import FairiesBadgeManagerAI
@@ -19,21 +24,27 @@ from game.fairies.meadow import DistributedMeadowAI
 from game.fairies.meadow import DistributedSpawnStackAI
 from game.fairies.meadow import DistributedMultiplayerSpawnStackAI
 from game.fairies.meadow import DistributedGiveawayAI
-from game.fairies.ai import FairiesMagicWordManagerAI
+from game.fairies.ai import FairiesMagicWordManager/AI
 from game.fairies.housing import DistributedHomeAI
+from game.fairies.housing import DistributedPartyAI
+from game.fairies.housing import DistributedPartyMatchMakerAI
 from game.fairies.housing import FairiesHomeRealmAI
 from game.fairies.housing import DistributedHomeItemAI
+from game.fairies.housing import DistributedHomeHotspotAI
+from game.fairies.housing import DistributedGardenPlotAI
 from game.fairies.housing import DistributedSurpriseAI
 from game.fairies.uberdog import RealmGuardianUD
 from game.fairies.uberdog import FairyInventoryMgrUD
 from game.fairies.ai import FairyInventoryMgrAI
 from game.fairies.uberdog import PetMgrUD
 from game.fairies.ai import PetMgrAI
+from game.fairies.wilderness import DistributedWildernessAI
+from game.fairies.wilderness import DistributedWildernessGatewayAI
+from game.fairies.wilderness import DistributedEnemyAI
+from game.fairies.wilderness import DistributedMatchMakerUD
+from game.fairies.wilderness import DistributedWildernessMatchMakerUD
 from game.fairies.uberdog import LeaderBoardMgrUD
 from game.fairies.ai import LeaderBoardMgrAI
-
-// This keyword will help FairyClient filter the owner
-// generate message into the one that the client expects.
 keyword ownrequired;
 
 struct FairyDNA {
@@ -390,27 +401,27 @@ dclass DistributedTalentMinigame : DistributedInstanceBaseAI { // 69
 };
 
 dclass FairiesHomeRealm : DistributedDistrict { // 70
-    setParentingRules(string, string) broadcast ram; // 318
+    setParentingRules(string, string)  broadcast ram; // 318
     createHomeRequest(uint32); // 319
     addHomeObject(uint64, uint32, uint32, uint32, uint8, uint8, uint8) broadcast clsend airecv; // 320
     removeHomeObject(uint64, uint32) broadcast clsend airecv; // 321
-    removeHomeHotspotObject(uint32); // 322
+    removeHomeHotspotObject(uint32) clsend airecv; // 322
     setServerTime(uint32) clsend airecv; // 323
     setPetState(uint32, int8); // 324
-    requestDropGame(uint64, int32, int32, int32, int32, uint32, uint8, uint8, int16); // 325
+    requestDropGame(uint64, int32, int32, int32, int32, uint32, uint8, uint8, int16) clsend airecv; // 325
     bootRequest(uint32) clsend airecv; // 326
 };
 
 dclass DistributedHome : DistributedInstanceBaseAI { // 71
     setAddress(string address) required broadcast ownrecv; // 327
     setUnlockedRooms(uint32 unlockedRooms) required broadcast ownrecv; // 328
-    createParty(uint8, uint8[]); // 329
-    setMinigameId(uint32); // 330
-    setMinigamePlayers(PlayerStruct[]); // 331
-    setRestingPet(PetDNA); // 332
+    createParty(uint8, uint8[]) clsend airecv; // 329
+    setMinigameId(uint32) broadcast ram; // 330
+    setMinigamePlayers(PlayerStruct[]) broadcast ram; // 331
+    setRestingPet(PetDNA) broadcast ram; // 332
     homeReset(int32); // 333
     gardenReset(int32); // 334
-    getNewHotspotTagId(); // 335
+    getNewHotspotTagId() clsend airecv; // 335
     setNewHotspotTagId(int16); // 336
     setHotspotFrame(int16, int16); // 337
     setHotspotTrigger(int16); // 338
@@ -431,13 +442,13 @@ dclass DistributedHomeItem { // 72
 };
 
 dclass DistributedHomeHotspot { // 73
-    setItemID(uint32) required; // 350
+    setItemID(uint32) required broadcast ram; // 350
     requestHotspotChange(int32, int32, uint32, uint8, uint8); // 351
-    setHotspotLockState(uint8) required; // 352
-    setPosition(uint32, uint32, uint32) required; // 353
-    setInventoryID(uint64) required; // 354
-    setRoomID(int32) required; // 355
-    setTagId(int32) required; // 356
+    setHotspotLockState(uint8) required broadcast ram; // 352
+    setPosition(uint32, uint32, uint32) required broadcast ram; // 353
+    setInventoryID(uint64) required broadcast ram; // 354
+    setRoomID(int32) required broadcast ram; // 355
+    setTagId(int32) required broadcast ram; // 356
 };
 
 dclass DistributedSurprise { // 74
@@ -452,44 +463,44 @@ dclass DistributedSurprise { // 74
 };
 
 dclass DistributedGardenPlot { // 75
-    setFairyId(uint32) required; // 365
-    setPlotNum(uint32) required; // 366
-    setSeedId(uint32) required; // 367
-    setPlantId(uint32) required; // 368
-    setStage(uint32) required; // 369
-    setStages(uint32) required; // 370
-    setEndDateTime(uint32) required; // 371
-    setTendingNeeded(int32) required; // 372
-    setSkillNeeded(int32) required; // 373
-    setDustCost(uint32) required; // 374
-    setHelperCount(uint32) required; // 375
-    setMaxHelperCount(uint32) required; // 376
-    setInstaGrowCost(uint32) required; // 377
-    setCanInteract(uint8) required; // 378
-    setCanHelp(uint8) required; // 379
-    setIsWilted(uint8) required; // 380
-    setWiltDelay(uint32) required; // 381
-    setTotalInteractionTime(uint32) required; // 382
-    requestDust(); // 383
-    requestSkill(); // 384
-    requestRemove(); // 385
-    requestPlantSeed(uint32); // 386
-    requestInstaGrow(); // 387
-    requestHarvest(); // 388
-    requestRevive(); // 389
-    requestHelp(); // 390
-    requestInteractTimeLeft(); // 391
-    plantPlanted(uint32, uint32); // 392
-    plantRemoved(); // 393
-    plantHarvested(RewardExt[]); // 394
-    plantRevived(); // 395
-    plantFirstDusted(); // 396
-    plantDusted(); // 397
-    plantSkilled(); // 398
-    plantInstaGrown(); // 399
-    plantStageChanged(); // 400
-    plantWilted(); // 401
-    plantInteractTimeLeftUpdate(uint32); // 402
+    setFairyId(uint32) required broadcast ram; // 365
+    setPlotNum(uint32) required broadcast ram; // 366
+    setSeedId(uint32) required broadcast ram; // 367
+    setPlantId(uint32) required broadcast ram; // 368
+    setStage(uint32) required broadcast ram; // 369
+    setStages(uint32) required broadcast ram; // 370
+    setEndDateTime(uint32) required broadcast ram; // 371
+    setTendingNeeded(int32) required broadcast ram; // 372
+    setSkillNeeded(int32) required broadcast ram; // 373
+    setDustCost(uint32) required broadcast ram; // 374
+    setHelperCount(uint32) required broadcast ram; // 375
+    setMaxHelperCount(uint32) required broadcast ram; // 376
+    setInstaGrowCost(uint32) required broadcast ram; // 377
+    setCanInteract(uint8) required broadcast ram; // 378
+    setCanHelp(uint8) required broadcast ram; // 379
+    setIsWilted(uint8) required broadcast ram; // 380
+    setWiltDelay(uint32) required broadcast ram; // 381
+    setTotalInteractionTime(uint32) required broadcast ram; // 382
+    requestDust() clsend airecv; // 383
+    requestSkill() clsend airecv; // 384
+    requestRemove() clsend airecv; // 385
+    requestPlantSeed(uint32) clsend airecv; // 386
+    requestInstaGrow() clsend airecv; // 387
+    requestHarvest() clsend airecv; // 388
+    requestRevive() clsend airecv; // 389
+    requestHelp() clsend airecv; // 390
+    requestInteractTimeLeft() clsend airecv; // 391
+    plantPlanted(uint32, uint32) broadcast; // 392
+    plantRemoved() broadcast; // 393
+    plantHarvested(RewardExt[]) broadcast; // 394
+    plantRevived() broadcast; // 395
+    plantFirstDusted() broadcast; // 396
+    plantDusted() broadcast; // 397
+    plantSkilled() broadcast; // 398
+    plantInstaGrown() broadcast; // 399
+    plantStageChanged() broadcast; // 400
+    plantWilted() broadcast; // 401
+    plantInteractTimeLeftUpdate(uint32) broadcast; // 402
 };
 
 dclass FairyInventoryMgr { // 76
@@ -575,10 +586,10 @@ dclass DistributedFairyBase : TalkPath_owner, TalkPath_whisper { // 78
     setShoes(LiteInvItemExt) required ownrequired broadcast db ownrecv; // 476
     setRedraw(uint8) ram broadcast; // 477
     setChat(string) ram ownsend broadcast; // 478
-    setPetDNA(PetDNA) db broadcast; // 479
+    setPetDNA(PetDNA) broadcast ram; // 479
     setRenderEffects(int32) ram broadcast ownrecv; // 480
     setAura(int16) ram broadcast; // 481
-    setRoomID(int32) required ownrequired broadcast ownrecv ownsend airecv; // 482
+    setRoomID(int32) required ownrequired broadcast db ownrecv ownsend airecv; // 482
 };
 
 dclass DistributedFairyNPC : DistributedFairyBase { // 79
@@ -600,7 +611,7 @@ dclass DistributedFairyPlayer : DistributedFairyBase { // 80
     setTeleportComplete() ownsend airecv; // 495
     teleportRequestTo(uint32 fairyId) ownsend airecv; // 496
     teleportRequest(uint32) ownsend airecv; // 497
-    teleportResponseTo(uint32, int8); // 498
+    teleportResponseTo(uint32, int8) ownsend airecv; // 498
     teleportResponse(uint32 fairyId, int8 available, uint32 districtId, uint32 zoneId, uint32 roomId); // 499
     setOptionsMask(int32) ownsend db; // 500
     setMoreOptions(string) ownsend db; // 501
@@ -626,27 +637,27 @@ dclass DistributedFairyPlayer : DistributedFairyBase { // 80
     setQuestHistory(QuestHistory[]); // 521
     setMute(uint8); // 522
     receivePartyInvite(uint32, uint8[]); // 523
-    requestMatchMaker(int32, QuestId); // 524
-    matchMakerRejected(int32); // 525
-    allPlayersReady(uint32, uint8, uint8, uint8); // 526
+    requestMatchMaker(int32, QuestId) ownsend airecv; // 524
+    matchMakerRejected(int32) ownrecv; // 525
+    allPlayersReady(uint32, uint8, uint8, uint8) ownrecv; // 526
     setMgPlayCount(int8); // 527
     requestFairyInfo(uint32 fairyId, int8) ownsend airecv; // 528
     responseFairyInfo(PlayerStruct); // 529
     setHairDB(int32, int32, int16, int16, int16); // 530
     setSpaDB(int32, int32, int16, int16, int16); // 531
-    setPixiePower(int16 = 100) required ownrequired broadcast db ownrecv; // 532
+    setPixiePower(int16 = 10684) required ownrequired broadcast db ownrecv; // 532
     setLevel(uint8) required ownrequired broadcast db ownrecv; // 533
-    setExperiencePoints(int32) ownrequired broadcast db ownrecv; // 534
-    levelUpRequest() ownsend; // 535
+    setExperiencePoints(int32) ownrequired broadcast db ownrecv airecv; // 534
+    levelUpRequest() ownsend airecv; // 535
     setWingsDB(int32, int16); // 536
     consumePouchItem(int32 itemId, int32 amount) ownsend airecv; // 537
     pouchItemGranted(int32, int32); // 538
     setHotspotTriggered(int16, int16) ownsend airecv; // 539
     setScriptLine(int16) ownsend broadcast; // 540
-    setPetFeed(uint32, int32, int32); // 541
-    setPetEmote(uint16); // 542
+    setPetFeed(uint32, int32, int32) ownsend airecv; // 541
+    setPetEmote(uint16) ownsend broadcast; // 542
     setPetDetail(PetDetail); // 543
-    setPetGameScore(int16, int16, int8); // 544
+    setPetGameScore(int16, int16, int8) ownsend airecv; // 544
     setNametag(int8) required ownrequired broadcast db ownrecv; // 545
     setHomeType(int32, int8) ownrequired broadcast db ownrecv; // 546
     setDailyChancePlayed(uint8) ownrequired broadcast db ownrecv; // 547
@@ -694,17 +705,17 @@ dclass DistributedFairyGM : DistributedFairyPlayer { // 81
 
 dclass DistributedFamousFairyGM : DistributedFairyGM { // 82
     setFamousFairyId(int32) required ownrequired broadcast ownrecv; // 585
-    setOrbSize(uint8); // 586
+    setOrbSize(uint8) broadcast ram; // 586
 };
 
 dclass DistributedFairyQuestNPC : DistributedFairyNPC { // 83
     setQuestGiverId(int32) required broadcast ram; // 587
     requestQuestChoices(int8) clsend airecv; // 588
-    setQuestChoices(QuestId[], QuestState[]); // 589
-    setQuestChoice(int32); // 590
-    requestStepComplete(QuestId, uint64[]); // 591
-    setQuestRewardChoice(int8, QuestId); // 592
-    questResponse(int8); // 593
+    setQuestChoices(QuestId[], QuestState[]) clrecv; // 589
+    setQuestChoice(int32) clsend airecv clrecv; // 590
+    requestStepComplete(QuestId, uint64[]) clsend airecv; // 591
+    setQuestRewardChoice(int8, QuestId) clsend airecv; // 592
+    questResponse(int8) clrecv; // 593
 };
 
 struct EarnedBadge {
@@ -734,11 +745,11 @@ dclass PetMgr { // 86
     petAteFood(uint32, int32); // 611
     petHealed(uint32); // 612
     addHappinessPoints(uint32, int8); // 613
-    setPetState(int8); // 614
-    giftRequest(int32); // 615
-    requestOutfitChange(int32); // 616
-    resetPetGiftTimer(); // 617
-    petConversion(); // 618
+    setPetState(int8) clsend airecv; // 614
+    giftRequest(int32) clsend airecv; // 615
+    requestOutfitChange(int32) clsend airecv; // 616
+    resetPetGiftTimer() clsend airecv; // 617
+    petConversion() clsend airecv; // 618
     setPetNumbers(uint32, int8, int8, int8, int32); // 619
     giftRequestWithTime(uint32, int32, int32); // 620
 };
@@ -823,37 +834,37 @@ dclass FairiesMagicWordManager : DistributedObject { // 94
 };
 
 dclass DistributedQuest { // 95
-    setQuestId(QuestId) ownrecv; // 676
-    setStep(int8, int32) ownrecv; // 677
-    setAccumulator(int16) ownrecv; // 678
-    setStepAccumulator : setStep, setAccumulator; // 679 - molecular?
-    setStepStatus(int8) ownrecv; // 680
-    removeQuest(int8); // 681
+    setQuestId(QuestId) required ownrequired broadcast ownrecv ram; // 676
+    setStep(int8, int32) required ownrequired broadcast ownrecv ram; // 677
+    setAccumulator(int16) required ownrequired broadcast ownrecv ram; // 678
+    setStepAccumulator : setStep, setAccumulator; // 679
+    setStepStatus(int8) required ownrequired broadcast ownrecv ram; // 680
+    removeQuest(int8) clsend airecv; // 681
 };
 
 dclass DistributedParty : DistributedObject { // 96
-    setID(uint32) required; // 682
-    setName(uint8[]) required; // 683
-    setTheme(uint8) required; // 684
-    setPublic(uint8) required; // 685
-    inviteFairies(uint32[]); // 686
-    setStartTime(int32) required; // 687
-    setExpiration(int32) required; // 688
-    cancelParty(int8); // 689
+    setID(uint32) required broadcast ram; // 682
+    setName(uint8[]) required broadcast ram; // 683
+    setTheme(uint8) required broadcast ram; // 684
+    setPublic(uint8) required broadcast ram clsend airecv; // 685
+    inviteFairies(uint32[]) clsend airecv; // 686
+    setStartTime(int32) required broadcast ram; // 687
+    setExpiration(int32) required broadcast ram; // 688
+    cancelParty(int8) clsend airecv; // 689
 };
 
 dclass DistributedWilderness : DistributedMeadow { // 97
-    setActiveFairies(int32[]) required; // 690
-    setActiveBarriers(uint16[]) required; // 691
-    setCleanOut(); // 692
-    setDefeated(uint8) required; // 693
+    setActiveFairies(int32[]) required broadcast ram; // 690
+    setActiveBarriers(uint16[]) required broadcast ram; // 691
+    setCleanOut() broadcast; // 692
+    setDefeated(uint8) required broadcast ram; // 693
 };
 
 dclass DistributedWildernessGateway { // 98
-    setWildernessId(int32) required; // 694
-    setItemId(int32) required; // 695
-    setPosition(uint32, uint32) required; // 696
-    setPositionByName(string) required; // 697
+    setWildernessId(int32) required broadcast ram; // 694
+    setItemId(int32) required broadcast ram; // 695
+    setPosition(uint32, uint32) required broadcast ram; // 696
+    setPositionByName(string) required broadcast ram; // 697
 };
 
 struct Microgame {
@@ -866,57 +877,57 @@ struct Microgame {
 };
 
 dclass DistributedEnemy { // 100
-    setItemId(int32) required; // 704
-    setPosition(string) required; // 705
-    setOrigin(int16, int16, int16, int16) required; // 706
-    setMicrogames(Microgame[]) required; // 707
-    setGamesDefeated(int8[]) required; // 708
-    setEnemyState(uint8) required; // 709
-    gamePrep(int8, int32, int8[]); // 710
-    gameStart(int8, int8[]); // 711
-    gameUpdate(int8, int8[]); // 712
-    gameEnded(int8, int8); // 713
-    setEnemyEmote(int32); // 714
-    requestStateChange(uint8); // 715
-    gameMove(int8, int8[]); // 716
+    setItemId(int32) required broadcast ram; // 704
+    setPosition(string) required broadcast ram; // 705
+    setOrigin(int16, int16, int16, int16) required broadcast ram; // 706
+    setMicrogames(Microgame[]) required broadcast ram; // 707
+    setGamesDefeated(int8[]) required broadcast ram; // 708
+    setEnemyState(uint8) required broadcast ram; // 709
+    gamePrep(int8, int32, int8[]) broadcast; // 710
+    gameStart(int8, int8[]) broadcast; // 711
+    gameUpdate(int8, int8[]) broadcast; // 712
+    gameEnded(int8, int8) broadcast; // 713
+    setEnemyEmote(int32) broadcast; // 714
+    requestStateChange(uint8) clsend airecv; // 715
+    gameMove(int8, int8[]) clsend airecv; // 716
 };
 
 dclass DistributedMatchMaker : DistributedObject { // 101
-    setLeader(uint32) required; // 717
-    setGameId(uint32) required; // 718
-    setDebugMode(uint8) required; // 719
-    setQuestId(QuestId) required; // 720
-    setPlayers(PlayerStruct[]) required; // 721
-    requestJoin(uint8); // 722
-    joinRejected(uint32); // 723
-    requestLeave(uint8); // 724
-    requestTriggerGame(uint8); // 725
-    setGameTriggered(uint32); // 726
-    triggerRejected(int32); // 727
-    setCancel(uint8); // 728
-    setTimeCreated(uint32) required; // 729
+    setLeader(uint32) required broadcast ram; // 717
+    setGameId(uint32) required broadcast ram; // 718
+    setDebugMode(uint8) required broadcast ram; // 719
+    setQuestId(QuestId) required broadcast ram; // 720
+    setPlayers(PlayerStruct[]) required broadcast ram; // 721
+    requestJoin(uint8) clsend airecv; // 722
+    joinRejected(uint32) broadcast; // 723
+    requestLeave(uint8) clsend airecv; // 724
+    requestTriggerGame(uint8) clsend airecv; // 725
+    setGameTriggered(uint32) broadcast; // 726
+    triggerRejected(int32) broadcast; // 727
+    setCancel(uint8) clsend airecv; // 728
+    setTimeCreated(uint32) required broadcast ram; // 729
 };
 
 dclass DistributedPartyMatchMaker : DistributedMatchMaker { // 102
 };
 
 dclass DistributedWildernessMatchMaker : DistributedMatchMaker { // 103
-    verifyJoinWithLeader(PlayerStruct); // 730
-    leaderResponse(uint32, uint8); // 731
-    abortVerify(PlayerStruct); // 732
-    setCountdownState(uint8) required; // 733
-    requestCountdownState(uint8); // 734
+    verifyJoinWithLeader(PlayerStruct) broadcast; // 730
+    leaderResponse(uint32, uint8) clsend airecv; // 731
+    abortVerify(PlayerStruct) broadcast; // 732
+    setCountdownState(uint8) required broadcast ram; // 733
+    requestCountdownState(uint8) clsend airecv; // 734
 };
 
 dclass DistributedMultiplayerMinigame : DistributedTalentMinigame { // 104
-    setLeader(uint32) required; // 735
-    setExpectedPlayers(PlayerStruct[]); // 736
-    setGameBegin(int32) required; // 737
-    sendMessage(string); // 738
-    setMessage(uint32, string); // 739
-    setRewardMultiplayer(Rank[]); // 740
-    terminateWithMessage(int32); // 741
-    setCleanOut(); // 742
+    setLeader(uint32) required broadcast ram; // 735
+    setExpectedPlayers(PlayerStruct[]) required broadcast ram; // 736
+    setGameBegin(int32) broadcast; // 737
+    sendMessage(string) clsend airecv; // 738
+    setMessage(uint32, string) broadcast; // 739
+    setRewardMultiplayer(Rank[]) broadcast; // 740
+    terminateWithMessage(int32) clsend airecv; // 741
+    setCleanOut() broadcast; // 742
 };
 
 dclass DistributedMeadowGame : DistributedInstanceBaseAI { // 105
@@ -949,12 +960,12 @@ dclass DistributedCrazyEights : DistributedMeadowGame { // 107
 dclass DistributedDerbyCartRacing : DistributedMeadowGame { // 108
     chooseCarPrep(int16[]); // 761
     chooseCarUpdate(int16[]); // 762
-    chooseCar(int16[]); // 763
+    chooseCar(int16[]) clsend airecv; // 763
     racePrep(int16[], int16[]); // 764
     raceCountDown(int8); // 765
     raceStart(int16[]); // 766
     raceUpdate(int16[]); // 767
-    raceMove(int16[]); // 768
+    raceMove(int16[]) clsend airecv; // 768
 };
 
 struct MermaidTreasurePiece {
@@ -986,33 +997,33 @@ dclass DistributedMatchGame : DistributedMeadowGame { // 112
 };
 
 dclass DistributedRockPaperScissors : DistributedMeadowGame { // 113
-    setNpcDialogue(int16[]); // 785
-    roundStart(int16); // 786
-    roundUpdate(int16[]); // 787
-    roundEnd(int16[]); // 788
-    roundScore(int16[]); // 789
-    turnRequest(int8); // 790
+    setNpcDialogue(int16[]) broadcast; // 785
+    roundStart(int16) broadcast; // 786
+    roundUpdate(int16[]) broadcast; // 787
+    roundEnd(int16[]) broadcast; // 788
+    roundScore(int16[]) broadcast; // 789
+    turnRequest(int8) clsend airecv; // 790
 };
 
 dclass DistributedSimoneSays : DistributedMeadowGame { // 114
-    setNpcDialogue(int16[]); // 791
-    roundStart(int16); // 792
-    roundUpdate(int16[]); // 793
-    roundEnd(int16[]); // 794
-    roundScore(int16[]); // 795
-    emoteSelected(int8); // 796
+    setNpcDialogue(int16[]) broadcast; // 791
+    roundStart(int16) broadcast; // 792
+    roundUpdate(int16[]) broadcast; // 793
+    roundEnd(int16[]) broadcast; // 794
+    roundScore(int16[]) broadcast; // 795
+    emoteSelected(int8) clsend airecv; // 796
 };
 
 dclass DistributedPassPopCorn : DistributedMeadowGame { // 115
-    setNpcDialogue(int16[]); // 797
-    setBluePrints(PopcornBluePrint[]); // 798
-    nextRule(uint32, PopcornBluePrint[], uint8); // 799
-    roundUpdate(int16[]); // 800
-    roundEnd(int16[]); // 801
-    roundScore(int16[]); // 802
-    chooseCard(uint8); // 803
+    setNpcDialogue(int16[]) broadcast; // 797
+    setBluePrints(PopcornBluePrint[]) broadcast; // 798
+    nextRule(uint32, PopcornBluePrint[], uint8) broadcast; // 799
+    roundUpdate(int16[]) broadcast; // 800
+    roundEnd(int16[]) broadcast; // 801
+    roundScore(int16[]) broadcast; // 802
+    chooseCard(uint8) clsend airecv; // 803
     cardChoosen(uint32, uint8, PopcornBluePrint[]); // 804
-    cardClicked(uint32, uint8); // 805
+    cardClicked(uint32, uint8) clsend airecv; // 805
     cardGroupings(uint32, uint8, PopcornGrouping[]); // 806
 };
 

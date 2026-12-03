@@ -7,11 +7,12 @@ from game.fairies.fairy.structs.ShopOutfit import ShopOutfit
 from game.fairies.fairy.structs.OutfitItem import OutfitItem
 from game.fairies.fairy.structs.PurchaseType import PurchaseType
 from game.fairies.shop.ShopHelpers import NPCShop, Shopkeeper
+from game.fairies.shop.data.schellys_hair_salon_4000 import SHOP as SALON_SHOP
 
 # Like Schelly's, nothing Prism sells is an item -- it all rewrites the fairy's
 # DNA. Wings write their itemId straight in (6001-6006).
 #
-# Colours are listed here as 14xxx item ids but the DNA stores them bare --
+# Colors are listed here as 14xxx item ids but the DNA stores them bare --
 # 14063 "Butterfly Blue" is eye_color 63.
 COLOR_ID_OFFSET = -14000
 
@@ -20,6 +21,9 @@ COLOR_ID_OFFSET = -14000
 # Every fairy in the live data holds that pairing, so buying one has to move
 # both fields or she ends up with someone else's eyes.
 EXPRESSION_EYE_OFFSET = -500
+
+WING_COLOR_COLLECTION_ID = 4021
+WING_COLOR_SPECIAL_TYPE = 14
 
 SHOP = NPCShop(
     zone=ZoneConstants.PRISMS_PIXIE_SPA,
@@ -94,31 +98,31 @@ SHOP = NPCShop(
             dnaFields=(("skin_color", COLOR_ID_OFFSET),),
             currencyId=INGREDIENTS["DAISY_PETALS"].id,
             items=[
-                ShopItem(itemId=14091, price=5, goldPrice=1), # Coconut Brown
-                ShopItem(itemId=14092, price=5, goldPrice=1), # Hawk Brown
-                ShopItem(itemId=14093, price=5, goldPrice=1), # Maple Brown
-                ShopItem(itemId=14094, price=5, goldPrice=1), # Ochre Brown
-                ShopItem(itemId=14095, price=5, goldPrice=1), # Sparrow Brown
-                ShopItem(itemId=14096, price=5, goldPrice=1), # Almond Brown
-                ShopItem(itemId=14097, price=5, goldPrice=1), # Pebble Tan
-                ShopItem(itemId=14098, price=5, goldPrice=1), # Sandstone Tan
-                ShopItem(itemId=14099, price=5, goldPrice=1), # Papyrus Tan
-                ShopItem(itemId=14100, price=5, goldPrice=1), # Golden Tan
-                ShopItem(itemId=14101, price=5, goldPrice=1), # Walnut Tan
-                ShopItem(itemId=14102, price=5, goldPrice=1), # Beach Tan
-                ShopItem(itemId=14103, price=5, goldPrice=1), # Peachy Tan
-                ShopItem(itemId=14104, price=5, goldPrice=1), # Ginger Tan
-                ShopItem(itemId=14105, price=5, goldPrice=1), # Siltstone Tan
-                ShopItem(itemId=14106, price=5, goldPrice=1), # Butternut Tan
-                ShopItem(itemId=14107, price=5, goldPrice=1), # Rosy Tan
-                ShopItem(itemId=14108, price=5, goldPrice=1), # Creamy Tan
-                ShopItem(itemId=14028, price=5, goldPrice=1), # Cinnamon Brown
-                ShopItem(itemId=14057, price=5, goldPrice=1), # Adobe Brown
-                ShopItem(itemId=14160, price=5, goldPrice=1), # Tender Root Tan
-                ShopItem(itemId=14007, price=5, goldPrice=1), # Salmon Pink
-                ShopItem(itemId=14241, price=5, goldPrice=1), # Desert Brown
-                ShopItem(itemId=14164, price=5, goldPrice=1), # Shoreline Tan
-                ShopItem(itemId=14109, price=5, goldPrice=1), # Soft Orange
+                ShopItem(itemId=14091, price=5, goldPrice=1, specialType=3), # Coconut Brown
+                ShopItem(itemId=14092, price=5, goldPrice=1, specialType=3), # Hawk Brown
+                ShopItem(itemId=14093, price=5, goldPrice=1, specialType=3), # Maple Brown
+                ShopItem(itemId=14094, price=5, goldPrice=1, specialType=3), # Ochre Brown
+                ShopItem(itemId=14095, price=5, goldPrice=1, specialType=3), # Sparrow Brown
+                ShopItem(itemId=14096, price=5, goldPrice=1, specialType=3), # Almond Brown
+                ShopItem(itemId=14097, price=5, goldPrice=1, specialType=3), # Pebble Tan
+                ShopItem(itemId=14098, price=5, goldPrice=1, specialType=3), # Sandstone Tan
+                ShopItem(itemId=14099, price=5, goldPrice=1, specialType=3), # Papyrus Tan
+                ShopItem(itemId=14100, price=5, goldPrice=1, specialType=3), # Golden Tan
+                ShopItem(itemId=14101, price=5, goldPrice=1, specialType=3), # Walnut Tan
+                ShopItem(itemId=14102, price=5, goldPrice=1, specialType=3), # Beach Tan
+                ShopItem(itemId=14103, price=5, goldPrice=1, specialType=3), # Peachy Tan
+                ShopItem(itemId=14104, price=5, goldPrice=1, specialType=3), # Ginger Tan
+                ShopItem(itemId=14105, price=5, goldPrice=1, specialType=3), # Siltstone Tan
+                ShopItem(itemId=14106, price=5, goldPrice=1, specialType=3), # Butternut Tan
+                ShopItem(itemId=14107, price=5, goldPrice=1, specialType=3), # Rosy Tan
+                ShopItem(itemId=14108, price=5, goldPrice=1, specialType=3), # Creamy Tan
+                ShopItem(itemId=14028, price=5, goldPrice=1, specialType=3), # Cinnamon Brown
+                ShopItem(itemId=14057, price=5, goldPrice=1, specialType=3), # Adobe Brown
+                ShopItem(itemId=14160, price=5, goldPrice=1, specialType=3), # Tender Root Tan
+                ShopItem(itemId=14007, price=5, goldPrice=1, specialType=3), # Salmon Pink
+                ShopItem(itemId=14241, price=5, goldPrice=1, specialType=3), # Desert Brown
+                ShopItem(itemId=14164, price=5, goldPrice=1, specialType=3), # Shoreline Tan
+                ShopItem(itemId=14109, price=5, goldPrice=1, specialType=3), # Soft Orange
             ],
         ),
         ShopCollection(
@@ -153,3 +157,18 @@ SHOP = NPCShop(
         )
     ],
 )
+
+# _hairColors = next(c for c in SALON_SHOP.collections if c.collectionId == 4014)
+#
+# SHOP.collections.append(
+#     ShopCollection(
+#         collectionId=WING_COLOR_COLLECTION_ID,
+#         purchaseType=PurchaseType.DNA,
+#         dnaFields=(("wing_color", COLOR_ID_OFFSET),),
+#         currencyId=INGREDIENTS["DAISY_PETALS"].id,
+#         items=[
+#             ShopItem(itemId=item.itemId, price=5, goldPrice=1, specialType=WING_COLOR_SPECIAL_TYPE)
+#             for item in _hairColors.items
+#         ],
+#     )
+# )

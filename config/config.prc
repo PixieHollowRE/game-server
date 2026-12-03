@@ -30,3 +30,6 @@ home-realm-teardown-grace 30
 # loading screen; when it lapses the slot is returned and an unused realm is
 # reclaimed.
 home-realm-reservation-timeout 60
+
+# 1 = ingredients gained from the trade panel count toward collection badges
+trades-count-for-badges 0

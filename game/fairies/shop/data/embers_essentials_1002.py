@@ -212,6 +212,45 @@ SHOP = NPCShop(
                 ShopItem(itemId=7761, price=10, goldPrice=3, color1=2, color2=74), # Clover Green Bell Jar Bouquet with Brown Trim
                 ShopItem(itemId=7517, price=10, goldPrice=3, color1=35, color2=35), # Celery Green Never Land Map 
             ]
+        ),
+        ShopCollection(
+            collectionId=1024, # Lamps
+            purchaseType=PurchaseType.HOME_ITEM,
+            currencyId=INGREDIENTS["PINE_NEEDLES"].id,
+            items=[
+                ShopItem(itemId=7001, price=40, goldPrice=4, color1=26, color2=26), # Raspberry Pink Tulip Floor Lamp
+                ShopItem(itemId=7002, price=40, goldPrice=4, color1=27, color2=27), # Corn Cob Yellow Buttercup Floor Lamp
+                ShopItem(itemId=6501, price=40, goldPrice=4, color1=277, color2=277), # Misty Purple Seedpod Fan
+                ShopItem(itemId=7003, price=40, goldPrice=4, color1=267, color2=267), # Celestial Blue Daisy Table Lamp
+                ShopItem(itemId=7005, price=40, goldPrice=4, color1=30, color2=11), # Pumpkin Orange Glowing Gourd Lamp
+                ShopItem(itemId=7006, price=40, goldPrice=4, color1=116, color2=116), # Mushroom White Hanging Hibiscus Lantern
+                ShopItem(itemId=7007, price=40, goldPrice=4, color1=258, color2=258), # Spearmint Green Rose of Sharon Lamp
+                ShopItem(itemId=7008, price=40, goldPrice=4, color1=189, color2=189), # Ladybug Red Toadstool Table Lamp
+                ShopItem(itemId=7014, price=40, goldPrice=4, color1=165, color2=125), # Spring Breeze Green Curly Glow Lamp
+                ShopItem(itemId=7015, price=40, goldPrice=4, color1=139, color2=59), # Seedling Green Leaf Basket Lantern
+                ShopItem(itemId=7016, price=40, goldPrice=4, color1=129, color2=5), # Fig Purple All-Night Glow Light
+                ShopItem(itemId=7017, price=40, goldPrice=4, color1=99, color2=230), # Papyrus Tan Hanging Heart Lanterns
+                ShopItem(itemId=7018, price=40, goldPrice=4, color1=171, color2=162), # Sunrise Yellow Candelabra
+                ShopItem(itemId=7019, price=40, goldPrice=4, color1=18, color2=119), # Waterfall Blue Sweet Tea Light
+                ShopItem(itemId=7020, price=40, goldPrice=4, color1=194, color2=35), # Electric Pink Hanging Flower Light with Celery Green Trim
+                ShopItem(itemId=7021, price=40, goldPrice=4, color1=99, color2=74), # Papyrus Tan Tiki Light
+                ShopItem(itemId=7023, price=40, goldPrice=4, color1=30, color2=35), # Pumpkin Orange Pumpkin Lamp with Celery Green Trim
+                ShopItem(itemId=7024, price=40, goldPrice=4, color1=99, color2=74), # Papyrus Tan Tiki Torch
+                ShopItem(itemId=7025, price=40, goldPrice=4, color1=18, color2=46), # Waterfall Blue Cottonfluff Lamp
+                ShopItem(itemId=6569, price=40, goldPrice=4, color1=267, color2=90), # Celestial Blue Glittery Chandelier
+                ShopItem(itemId=7026, price=40, goldPrice=4, color1=116, color2=89), # Mushroom White Soft Serve Lamp
+                ShopItem(itemId=7027, price=40, goldPrice=4, color1=35, color2=90), # Celery Green Cheerful Corn Lamp
+                ShopItem(itemId=7029, price=40, goldPrice=4, color1=56, color2=203), # Bole Brown Pinecone Lamp
+                ShopItem(itemId=7030, price=40, goldPrice=4, color1=56, color2=161), # Bole Brown Pinecone Candles
+                ShopItem(itemId=7031, price=40, goldPrice=4, color1=230, color2=121), # Scarlet Red Friendship Lamp
+                ShopItem(itemId=7032, price=40, goldPrice=4, color1=45, color2=89), # Strawberry Red Peppermint Light
+                ShopItem(itemId=7033, price=40, goldPrice=4, color1=261, color2=151), # Kelly Green Overgrown Lamp
+                ShopItem(itemId=7034, price=40, goldPrice=4, color1=199, color2=121), # Cherryblossom Pink Flitter Flutter Lamp
+                ShopItem(itemId=7035, price=40, goldPrice=4, color1=45, color2=89), # Strawberry Red Wacky Lamp
+                ShopItem(itemId=7036, price=40, goldPrice=4, color1=70, color2=19), # Tinker Blue Radiant Bloom Lamp
+                ShopItem(itemId=7037, price=40, goldPrice=4, color1=171, color2=171), # Sunrise Yellow Plentiful Petal Lamp
+                ShopItem(itemId=7038, price=40, goldPrice=4, color1=5, color2=134), # Wysteria Purple Perfect Petal Lamp
+            ]
         )
     ],
 )

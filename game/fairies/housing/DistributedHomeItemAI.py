@@ -3,16 +3,6 @@ from direct.distributed.DistributedObjectAI import DistributedObjectAI
 
 
 class DistributedHomeItemAI(DistributedObjectAI):
-    """
-    AI half of the client's DistributedHomeItem - a single piece of furniture
-    placed in a fairy's home or garden.
-
-    These are generated inside a FairiesHomeRealm (parented to the realm at the
-    owner's housing zone) so every client that enters the realm sees the owner's
-    furniture. The placement is persisted on the owner's item in avatar.items
-    as a `home` sub-doc; the item itself stays in "Storage" so the client keeps
-    its return-to-storage flow. See FairiesHomeRealmAI.
-    """
     notify = directNotify.newCategory("DistributedHomeItemAI")
 
     def __init__(self, air, ownerId, invId, itemId, colorIds,
@@ -55,10 +45,7 @@ class DistributedHomeItemAI(DistributedObjectAI):
         pass
 
     def updatePlacement(self, x, y, depth, flip, scale, roomId):
-        # Re-sync placement without regenerating. The client re-sends
-        # addHomeObject for anything missing from its _serverItems map (it
-        # clears that map when it teleports back into the home), so we can be
-        # told about a placement we already have.
+        # re-sync without regenerating, the client re-sends placements it lost after teleporting home
         self._applyPlacement(x, y, depth, flip, scale, roomId)
 
     def requestItemChange(self, x, y, depth, flip, scale):
@@ -67,16 +54,6 @@ class DistributedHomeItemAI(DistributedObjectAI):
             self._persistPlacement()
 
     def _applyPlacement(self, x, y, depth, flip, scale, roomId):
-        """
-        Store a new placement and mirror it back out over the network. Returns
-        whether anything actually changed.
-
-        The broadcast is what tells the client the change took: its copy of this
-        object is what it diffs against on every sync pass, so without this it
-        keeps the values it was generated with -- it re-sends the same change
-        forever, and rebuilds the item at the stale placement whenever it
-        switches rooms.
-        """
         if (x, y, depth, flip, scale, roomId) == (
                 self.x, self.y, self.depth, self.flip, self.scale, self.roomId):
             return False

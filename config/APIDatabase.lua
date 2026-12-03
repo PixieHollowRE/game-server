@@ -285,12 +285,6 @@ function handleGetStoredValues(participant, dgi)
                 return makeItemPayload("Shoes")
             end,
             setHomeType = function()
-                -- home_type_id defaults to the fairy's talent until they change it.
-                -- The second (int8) param is unused by the client, so send 0.
-                -- NOTE: setHomeType has TWO params, so the value is a flat arg
-                -- list {int32, int8} - NOT double-nested like the single-param
-                -- struct fields above (setFairyDNA etc.), or packField fails and
-                -- the owner generate falls back to a [0, 0] default.
                 local homeType = data.homeType
                 if type(homeType) ~= "number" then
                     homeType = data.talent

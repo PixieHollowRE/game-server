@@ -7,12 +7,21 @@ or its commands will never be found.
 """
 
 from . import (  # noqa: F401 -- imported for the @command registrations
+    announce,
     avatar,
     badges,
+    fairyEdits,
+    garden,
     giveaways,
+    holidays,
     items,
     leaderboard,
+    lookup,
     minigames,
     moderation,
+    pets,
+    puppets,
+    shows,
+    tools,
     unimplemented,
 )

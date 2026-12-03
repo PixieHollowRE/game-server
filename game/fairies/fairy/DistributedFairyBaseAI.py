@@ -35,7 +35,7 @@ class DistributedFairyBaseAI(DistributedObjectAI):
         # nothing persists it (it is absent from APIDatabase.lua's Api2Field and
         # from the web-api Fairy schema), so a fairy generates with the DC
         # default and stays there until their client reports a room. 0 is not a
-        # room the client recognises, and teleportRequestTo hands this value
+        # room the client recognizes, and teleportRequestTo hands this value
         # straight to an arriving client, which adopts it as its own roomID making
         # anything that fairy then places unreachable.
         self.roomID: int = ROOM_TYPE_HOME

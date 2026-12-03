@@ -8,6 +8,7 @@ from direct.directnotify import DirectNotifyGlobal
 from game.fairies.ai import FairiesConstants as fc
 from game.fairies.ai import ZoneConstants as zc
 from game.fairies.gateway import GatewayConstants as gc
+from game.fairies.wilderness.WildernessGateways import WILDERNESS_GATEWAYS
 
 notify = DirectNotifyGlobal.directNotify.newCategory("IngredientSpawnData")
 
@@ -155,16 +156,16 @@ FUTURE_INGREDIENT_SPAWNS: tuple[IngredientSpawnDef, ...] = (
     IngredientSpawnDef(fc.BITS_OF_METAL, "Bits of Metal", Rarity.RARE, (), enabled=False),
 )
 
-# Multiplayer bunches — DistributedMultiplayerSpawnStackAI instead of a plain
+# Multiplayer bunches - DistributedMultiplayerSpawnStackAI instead of a plain
 # stack. First fairy to click starts a shared countdown; everyone who joins
 # before it expires is paid out, multiplied by how many joined (capped at 5).
 #
-# item_id is the ordinary ingredient — the client remaps it to bunch art via
+# item_id is the ordinary ingredient - the client remaps it to bunch art via
 # <spawnableIdRemaps> in spawnableAssets.xml, so an ingredient can only appear
 # here if it has a remap entry (see BUNCH_ASSET_IDS below). Zones mirror each
-# ingredient's entry in INGREDIENT_SPAWNS — keep them in sync.
+# ingredient's entry in INGREDIENT_SPAWNS - keep them in sync.
 
-# Kill switch — False stops all bunch pools without touching the table below.
+# Kill switch - False stops all bunch pools without touching the table below.
 MP_BUNCHES_ENABLED = True
 
 # Bunches a zone keeps up at once, drawn at random from the ingredients that
@@ -201,7 +202,7 @@ MP_BUNCH_SPAWNS: tuple[MPBunchSpawnDef, ...] = (
 # per-zone random budget above: each row is one stack that always comes back at
 # the same spot, so a zone running two random bunches plus two rows here keeps
 # four bunches up. Coordinates are meadow map coordinates, same space as
-# SPAWN_BLOCK — read them off web-meadows/zone<id>/config.xml hotspots.
+# SPAWN_BLOCK - read them off web-meadows/zone<id>/config.xml hotspots.
 #
 # Fixed spots ignore the exclusion zones and the MIN_DISTANCE spacing rule (the
 # coordinate is deliberate), but they still register with the manager, so random
@@ -213,7 +214,7 @@ FIXED_BUNCH_RESPAWN_MIN_SEC = MP_BUNCH_RESPAWN_MIN_SEC
 FIXED_BUNCH_RESPAWN_MAX_SEC = MP_BUNCH_RESPAWN_MAX_SEC
 
 FIXED_BUNCH_SPAWNS: tuple[FixedBunchSpawnDef, ...] = (
-    # Example — a Maple Leaf bunch that always sits at (640, 880) on Maple Tree Hill:
+    # Example - a Maple Leaf bunch that always sits at (640, 880) on Maple Tree Hill:
     # FixedBunchSpawnDef(zc.MAPLE_TREE_HILL, fc.MAPLE_LEAVES, "Maple Leaf Bunch", 640, 880),
     FixedBunchSpawnDef(zc.TROOP_OTTER_HIDEOUT, fc.YELLOW_GEMS, "Yellow Gem Bunch", 304, 315),
     FixedBunchSpawnDef(zc.TROOP_OTTER_HIDEOUT, fc.YELLOW_GEMS, "Yellow Gem Bunch", 656, 285),
@@ -249,7 +250,7 @@ FIXED_BUNCH_SPAWNS: tuple[FixedBunchSpawnDef, ...] = (
 # Mirrors <spawnableIdRemaps> in spawnableAssets.xml: ingredient -> bunch asset
 # the client swaps in. A bunch whose ingredient is absent here renders as
 # nothing, so bunchAssetErrorHandler() refuses to let it spawn. Truffles,
-# Feathers and Bits of Metal are deliberately absent — no bunch art.
+# Feathers and Bits of Metal are deliberately absent - no bunch art.
 BUNCH_ASSET_IDS: dict[int, int] = {
     fc.OAK_LEAVES: 8039,
     fc.MAPLE_LEAVES: 8030,
@@ -311,6 +312,7 @@ ZONE_MAP_BOUNDS: dict[int, SpawnBounds] = {
     # Havendish
     zc.HAVENDISH_SQUARE: mapArea(2166, 1509),
     zc.THE_BALLROOM: mapArea(1464, 1000),
+    zc.FAIRY_COLISEUM: mapArea(1616, 950),
     # Special Zones
     zc.TROOP_RABBIT_HIDEOUT: mapArea(994, 650),
     zc.TROOP_BUTTERFLY_HIDEOUT: mapArea(994, 650),
@@ -390,6 +392,7 @@ SPAWN_BLOCK: dict[int, dict[str, SpawnExclusionZone]] = {
         "9010": sign(100, 1190, margin_right=195, margin_bottom=195),  # Bubble Bounce
         "9053": sign(1125, 910, margin_right=75),  # Neverberry Thicket sign
         "9031": sign(98, 410, margin_right=70, margin_bottom=69),  # Springtime Orchard sign
+        "9151": sign(980, 364, margin_top=95, margin_right=95, margin_bottom=95, margin_left=95),  # Wilderness gateway
     },
     zc.NEVERBERRY_THICKET: {
         "9286": sign(1183, 324, margin_top=120, margin_right=70, margin_bottom=70, margin_left=220),  # Harmony's Sweet Shop
@@ -444,6 +447,7 @@ SPAWN_BLOCK: dict[int, dict[str, SpawnExclusionZone]] = {
     },
     zc.PUMPKIN_PATCH: {
         "9015": sign(980, 670, margin_top=95, margin_right=245, margin_bottom=145, margin_left=95),  # Harvest Hustle
+        "9152": sign(198, 198, margin_top=95, margin_right=95, margin_bottom=95, margin_left=95),  # Wilderness gateway
     },
     # --- Winter ---
     zc.SNOWCAP_GLADE: {
@@ -460,6 +464,7 @@ SPAWN_BLOCK: dict[int, dict[str, SpawnExclusionZone]] = {
     zc.CHILLY_FALLS: {
         "9124": sign(960, 831, margin_left=345),  # Ember's Essentials
         "9269": sign(1001, 1096, margin_bottom=195, margin_left=270),  # Gem Juggle
+        "9153": sign(510, 1210, margin_top=95, margin_right=95, margin_bottom=95, margin_left=95),  # Wilderness gateway
     },
     # --- Havendish Square ---
     zc.HAVENDISH_SQUARE: {
@@ -486,6 +491,19 @@ def makeIngredientBlocker(zone_id: int) -> tuple[SpawnExclusionZone, ...]:
 
         x, y = gw["position"]
         exclusions.append(sign(x, y))
+
+    # wilderness gateways aren't in gc.GATEWAYS (WildernessGateways places them), so
+    # they get their rectangle here; tune it in SPAWN_BLOCK under the sign's itemId
+    for wgw in WILDERNESS_GATEWAYS.values():
+        if wgw["zone"] != zone_id:
+            continue
+
+        key = str(wgw["itemId"])
+        if key in tuned:
+            exclusions.append(tuned[key])
+        else:
+            x, y = wgw["position"]
+            exclusions.append(sign(x, y))
 
     return tuple(exclusions)
 
@@ -621,7 +639,7 @@ def makeIngredientSpawn() -> list[ActiveSpawnPool]:
 
     return pools
 
-# Bunch pools — one per zone, holding every bunch that zone grows. Each pool
+# Bunch pools - one per zone, holding every bunch that zone grows. Each pool
 # keeps MP_BUNCHES_PER_ZONE bunches up and draws its ingredient at random from
 # candidates on respawn, so a collected bunch comes back as a fresh roll.
 def makeBunchSpawn() -> list[ActiveSpawnPool]:
@@ -659,7 +677,7 @@ def makeBunchSpawn() -> list[ActiveSpawnPool]:
         for zone_id, items in sorted(candidates.items())
     ]
 
-# Fixed-coordinate pools — one pool per row, holding exactly one stack that
+# Fixed-coordinate pools - one pool per row, holding exactly one stack that
 # respawns at its own coordinate rather than somewhere new.
 def makeFixedBunchSpawn() -> list[ActiveSpawnPool]:
     fixedBunchErrorHandler()
@@ -679,7 +697,7 @@ def makeFixedBunchSpawn() -> list[ActiveSpawnPool]:
             bounds.x_min <= fixed.x <= bounds.x_max
             and bounds.y_min <= fixed.y <= bounds.y_max
         ):
-            # Not fatal — the margin is a nicety for random placement, and a
+            # Not fatal - the margin is a nicety for random placement, and a
             # deliberate coordinate may sit closer to the edge on purpose.
             notify.warning(
                 "FIXED_BUNCH_SPAWNS: %s at (%d, %d) is outside zone %d's spawn bounds %s"

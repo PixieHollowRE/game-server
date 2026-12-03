@@ -13,8 +13,13 @@ from game.fairies.fairy.structs.ShopItem import ShopItem
 from game.fairies.fairy.structs.OutfitItem import OutfitItem
 
 from game.fairies.housing.HomeItems import clearPlacedHomeItems
+from game.fairies.badges import badge_events
+from game.fairies.pet import pet_state, pet_xml
 from game.fairies.shop.data import getShopByZone, getShopOutfitByOutfitId, getShopItemByIndex
+from game.fairies.shop.data.prisms_pixie_spa_9000 import WING_COLOR_COLLECTION_ID
 from game.fairies.ai import FairiesConstants as fc
+
+BROADCAST_SHOP_PREVIEW_DNA = False
 
 PURCHASE_FAIL = 0
 PURCHASE_SUCCESS = 1
@@ -80,7 +85,54 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
     def setTryOn(self, items) -> None:
         avId = self.air.getAvatarIdFromSender()
         itemsTriedOn = ShopTriedOnItems.unpackFromTuple((avId, items))
-        self.sendUpdateToAvatarId(avId, "setTriedOnItems", [[itemsTriedOn]])
+        avatar = self.air.doId2do.get(avId)
+
+        self.sendUpdate("setTriedOnItems", [[itemsTriedOn]])
+
+        if not avatar:
+            return
+
+        if not items:
+            avatar.endShopPreview()
+            return
+
+        # Preview wing/eye/skin colors and wing shapes on the fairy while they
+        # are tried on. This only broadcasts the DNA; nothing is persisted.
+        shop = getShopByZone(self.zoneId)
+        if shop:
+            dna = list(avatar.getFairyDNA())
+            modified = False
+
+            for itemData in items:
+                itemIndex, collectionId = itemData
+                item = getShopItemByIndex(shop, collectionId, itemIndex)
+                if not item:
+                    continue
+
+                color = item.color1 if getattr(item, 'color1', 0) > 0 else (item.itemId - 14000 if item.itemId >= 14000 else 0)
+
+                if collectionId in (45, 2025):
+                    if color > 0:
+                        dna[13] = color
+                        modified = True
+                elif self.zoneId == 117000: # Prism's Pixie Spa
+                    if collectionId == WING_COLOR_COLLECTION_ID:
+                        dna[13] = color
+                        modified = True
+                    elif collectionId == 4020:
+                        dna[11] = color # Eye Color
+                        modified = True
+                    elif collectionId == 4019 or getattr(item, 'specialType', 0) == 3:
+                        dna[12] = color # Skin Color
+                        modified = True
+                    elif collectionId == 4017 or (6000 <= item.itemId < 7000):
+                        dna[8] = item.itemId # Wing Model Shape
+                        modified = True
+
+            if modified and BROADCAST_SHOP_PREVIEW_DNA:
+                avatar.shopPreviewActive = True
+                avatar.sendUpdate("setFairyDNA", [tuple(dna)])
+                avatar.redrawFairy()
 
     def setRequestDyeItem(self, invId, color1, color2, type, unk2):
         avId = self.air.getAvatarIdFromSender()
@@ -105,17 +157,31 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
             dyes.append(color2)
 
         if not fields:
-            return False  # Nothing to update
+            self.d_setPurchaseResponse(avId, False)  # Nothing to update
+            return
 
         ing_type = self.dyeCostItemId
         success = self.air.inventoryManager.removeIngredientsFromPouch(avId, ing_type, price)
         avatar.d_syncPouchAfterChanges()
 
         if success:
+            removedDyes = []
             for d in dyes:
                 dye_id = d + 14000
-                self.air.inventoryManager.removeIngredientsFromPouch(avId, dye_id, 1)
+                if not self.air.inventoryManager.removeIngredientsFromPouch(avId, dye_id, 1):
+                    break
+                removedDyes.append(dye_id)
+
+            if len(removedDyes) != len(dyes):
+                for dye_id in removedDyes:
+                    self.air.inventoryManager.addIngredientsToPouch(avId, dye_id, 1, -1)
+                if price > 0:
+                    self.air.inventoryManager.addIngredientsToPouch(avId, ing_type, price, -1)
                 avatar.d_syncPouchAfterChanges()
+                self.d_setPurchaseResponse(avId, False)
+                return
+
+            avatar.d_syncPouchAfterChanges()
 
             result = self.air.mongoInterface.mongodb.fairies.update_one(
                 {"_id": avId, "avatar.items.inv_id": invId},
@@ -139,6 +205,11 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
 
         shop = getShopByZone(self.zoneId)
 
+        if shop is None or not items:
+            self.notify.warning(f"Bad setRequestPurchase from {avId} in zone {self.zoneId}")
+            self.d_setPurchaseResponse(avId, False)
+            return
+
         purchaseRequests: list = []
 
         priceTotal: int = 0
@@ -149,15 +220,32 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
             # The collection says how this purchase gets fulfilled.
             collection = shop.collectionsById.get(collectionId)
 
+            if collection is None:
+                self.notify.warning(f"setRequestPurchase: unknown collection {collectionId} from {avId}")
+                self.d_setPurchaseResponse(avId, False)
+                return
+
             if itemIndex == -1:
                 # Outfits have the amount set as the outfitId for some reason...
-                requestItems = list(getShopOutfitByOutfitId(shop, collectionId, amount).items)
+                outfit = getShopOutfitByOutfitId(shop, collectionId, amount)
+
+                if outfit is None:
+                    self.notify.warning(f"setRequestPurchase: unknown outfit {amount} from {avId}")
+                    self.d_setPurchaseResponse(avId, False)
+                    return
+
+                requestItems = list(outfit.items)
 
                 requestPrice = sum(
                     outfitItem.goldPrice if usingGold else outfitItem.price
                     for outfitItem in requestItems
                 )
             else:
+                if amount < 1:
+                    self.notify.warning(f"setRequestPurchase: bad amount {amount} from {avId}")
+                    self.d_setPurchaseResponse(avId, False)
+                    return
+
                 item = getShopItemByIndex(shop, collectionId, itemIndex)
                 if item:
                     requestItems = [item]
@@ -165,6 +253,12 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
                 else:
                     # Item from outfit handler
                     all_items = [item for outfit in collection.outfits for item in outfit.items]
+
+                    if not 0 <= itemIndex < len(all_items):
+                        self.notify.warning(f"setRequestPurchase: bad item index {itemIndex} from {avId}")
+                        self.d_setPurchaseResponse(avId, False)
+                        return
+
                     item = all_items[itemIndex]
                     requestItems = [item]
                     requestPrice = (item.goldPrice if usingGold else item.price) * amount
@@ -180,12 +274,62 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
             avatar.d_syncPouchAfterChanges()
 
         if not success:
+            currency = "gold" if usingGold else f"ingredient {purchaseRequests[0][2].currencyId}"
+            self.notify.warning(
+                f"setRequestPurchase: payment failed for {avId} in zone {self.zoneId} "
+                f"(currency={currency}, amount={priceTotal})"
+            )
             self.d_setPurchaseResponse(avId, success)
             return
 
         for requestItems, amount, collection in purchaseRequests:
             for item in requestItems:
                 self.fulfillPurchase(avId, avatar, item, amount, collection, usingGold)
+
+        self.d_setPurchaseResponse(avId, True)
+
+    def setRequestPurchasePet(self, item, name1: int, name2: int, usingGold: int) -> None:
+        # beck's skips setRequestPurchase, the pet is a sub-document on the fairy with a picked name
+        avId = self.air.getAvatarIdFromSender()
+        avatar = self.air.doId2do.get(avId)
+
+        if not avatar:
+            self.notify.warning(f"No avatar present on AI for setRequestPurchasePet: {avId}")
+            return
+
+        itemIndex, _amount, collectionId = item
+
+        shop = getShopByZone(self.zoneId)
+        collection = shop.collectionsById.get(collectionId)
+        shopItem = getShopItemByIndex(shop, collectionId, itemIndex)
+
+        # only hand out ids the species table knows, this path writes straight onto the fairy
+        if collection is None or shopItem is None or not pet_xml.isPetItem(shopItem.itemId):
+            self.notify.warning(
+                f"setRequestPurchasePet: no pet at index {itemIndex} of collection {collectionId}")
+            self.d_setPurchaseResponse(avId, False)
+            return
+
+        if usingGold:
+            success = avatar.takeGold(shopItem.goldPrice)
+        else:
+            success = self.air.inventoryManager.removeIngredientsFromPouch(
+                avId, collection.currencyId, shopItem.price)
+            avatar.d_syncPouchAfterChanges()
+
+        if not success:
+            self.d_setPurchaseResponse(avId, False)
+            return
+
+        # A fairy has one Animal Friend, so buying another replaces it -- the
+        # same way the client only ever shows you one.
+        pet = pet_state.createNewPet(shopItem.itemId, shopItem.color1, shopItem.color2, name1, name2)
+        pet_state.savePet(self.air, avId, pet)
+        avatar.refreshPet(pet)
+
+        adoptEvent = badge_events.SPECIES_TO_ADOPT_EVENT.get(shopItem.itemId)
+        if adoptEvent is not None:
+            self.air.badgeManager.d_accumulate(avId, adoptEvent)
 
         self.d_setPurchaseResponse(avId, True)
 
@@ -289,27 +433,6 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
             avatar.d_setPouch(self.air.inventoryManager.getPouch(avId))
 
     def setRequestGiftSet(self, items, userId, recipientFairyId, messageId, currency) -> None:
-        """
-        Buy a gift set or a postcard for another fairy.
-
-        PostCardConfirmation and GiftSetConfirmation both dispatch this and there
-        is no type flag on the wire, so postcard-vs-giftset is inferred from the
-        item's collection (POSTCARD_COLLECTION_IDS). A gift set delivers its items
-        to BOTH the sender (a plain copy) and the recipient (a copy stamped with
-        the sender as giftedBy), on one charge. A postcard delivers nothing; only
-        the message record is written, so the card shows up in the recipient's
-        home.
-
-        The recipient's HUD gift-box is lit at the end. They are very often on a
-        different realm (district AI process) than the sender, so doId2do is no
-        use because it only ever holds objects owned by this process.
-        statusUpdateFromFairy lives on DistributedFairyPlayer, so the update is
-        addressed at the recipient's own object and routed straight to their
-        client connection channel, which the message director resolves no matter
-        which district they are on (same trick as FairiesHomeRealmAI.bootRequest).
-        Harmless no-op while they are offline because nobody is subscribed to that
-        channel, and _pushPendingMailStatus lights the gift-box on next generate.
-        """
         avId = self.air.getAvatarIdFromSender()
         avatar = self.air.doId2do.get(avId)
 
@@ -408,12 +531,6 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
         self.d_setPurchaseResponse(avId, True)
 
     def _deliverGiftItem(self, fairyId: int, item: ShopItem, giftedById: int, giftedByName: str) -> None:
-        """
-        Push one wardrobe item onto `fairyId` and live-notify their client.
-
-        The Mongo write is what an offline recipient picks up on next login.
-        The sendUpdateToAvatarId is harmless if nobody is listening on that channel.
-        """
         invId = self.air.mongoInterface.getNextDoId()
         itemType = item.itemType or fc.get_item_type(item.itemId)
 
@@ -450,14 +567,6 @@ class DistributedFairyShopkeeperNPCAI(DistributedFairyNPCAI):
                                 senderName: str, messageType: int, background: int,
                                 phrase: int, wordIds: Sequence[int],
                                 wordColors: Sequence[Sequence[int]] = ()) -> None:
-        """
-        Write one row per received postcard/gift set.
-
-        Read back by web-api's FairiesMessageArchiveRequest and counted by the
-        home Post Office surprise. `wordColors` pairs up with `wordIds`: the
-        gift-set panel needs the colors the items were bought in, because it
-        otherwise falls back to the first wardrobe copy sharing the item id.
-        """
         self.air.mongoInterface.mongodb.messages.insert_one({
             "_id": self.air.mongoInterface.getNextDoId(),
             "recipient_id": recipientId,

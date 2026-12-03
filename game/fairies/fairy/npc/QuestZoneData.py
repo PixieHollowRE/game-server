@@ -9,7 +9,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.FAWN_DO_ID),
             questGiverId=FamousFairyData.FAWN_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_FAWN
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_FAWN,
+            position=(443, 250),  # meadows/zone800 "default" location
         )
     ),
     QuestZone(
@@ -17,7 +18,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.IRIDESSA_DO_ID),
             questGiverId=FamousFairyData.IRIDESSA_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_IRIDESSA
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_IRIDESSA,
+            position=(443, 250),  # meadows/zone801 "default" location
         )
     ),
     QuestZone(
@@ -25,7 +27,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.ROSETTA_DO_ID),
             questGiverId=FamousFairyData.ROSETTA_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_ROSETTA
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_ROSETTA,
+            position=(443, 250),  # meadows/zone802 "default" location
         )
     ),
     QuestZone(
@@ -33,7 +36,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.SILVERMIST_DO_ID),
             questGiverId=FamousFairyData.SILVERMIST_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_SILVERMIST
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_SILVERMIST,
+            position=(443, 250),  # meadows/zone803 "default" location
         )
     ),
     QuestZone(
@@ -41,7 +45,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.TINKERBELL_DO_ID),
             questGiverId=FamousFairyData.TINKERBELL_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_TINKERBELL
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_TINKERBELL,
+            position=(443, 250),  # meadows/zone804 "default" location
         )
     ),
     QuestZone(
@@ -49,7 +54,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.KIT_DO_ID),
             questGiverId=FamousFairyData.KIT_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_KIT
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_KIT,
+            position=(895, 50),  # meadows/zone805 "default" location
         )
     ),
     QuestZone(
@@ -57,7 +63,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.ELIXA_DO_ID),
             questGiverId=FamousFairyData.ELIXA_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_ELIXA
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_ELIXA,
+            position=(600, 300),  # meadows/zone806 "default" location
         )
     ),
     QuestZone(
@@ -66,6 +73,7 @@ QUEST_ZONES = [
             name=str(FamousFairyData.TERENCE_DO_ID),
             questGiverId=FamousFairyData.TERENCE_DO_ID,
             famousFairyId=FamousFairyData.FAMOUS_FAIRY_TERENCE,
+            position=(600, 300),  # meadows/zone807 "default" location
             gender=2
         )
     ),
@@ -74,7 +82,8 @@ QUEST_ZONES = [
         questgiver=Questgiver(
             name=str(FamousFairyData.MARINA_DO_ID),
             questGiverId=FamousFairyData.MARINA_DO_ID,
-            famousFairyId=FamousFairyData.FAMOUS_FAIRY_MARINA
+            famousFairyId=FamousFairyData.FAMOUS_FAIRY_MARINA,
+            position=(400, 295),  # meadows/zone808 "default" location
         )
     ),
 ]

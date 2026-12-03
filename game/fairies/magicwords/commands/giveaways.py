@@ -1,30 +1,17 @@
-"""
-Magic words that hand out meadow giveaways.
-
-Both forms are GM overrides: they pay out whether or not the fairy has already
-collected that giveaway, because a GM asking for one wants the item, not a
-lecture about eligibility. The collected list is still written, so a fairy given
-one this way finds it greyed out in the meadow afterwards.
-
-There is no command to take one back. The client's magic word list is fixed
-(see LiveMod), so a name it doesn't already know never reaches the server --
-clearing a fairy's collected list means editing `giveawaysCollected` on their
-fairy document directly.
-"""
-
 from game.fairies.meadow import GiveawayReward
 from game.fairies.meadow.GiveawaySpawnData import get_giveaway
-from game.fairies.magicwords.registry import command
+from game.fairies.magicwords.registry import SCOPE_GLOBAL, command
 
 
-@command("get-giveaway", "get-giveaway <giveawayId>")
+@command("get-giveaway", "get-giveaway <giveawayId> [fairy]", scope=SCOPE_GLOBAL, targetArgCount=1)
 def getGiveaway(ctx) -> str:
     giveawayId = ctx.intArg(0)
+    targetId = ctx.actingOnId(1)
 
-    return _award(ctx, ctx.avatar.doId, giveawayId)
+    return _award(ctx, targetId, giveawayId)
 
 
-@command("give-giveaway", "give-giveaway <giveawayId> <fairy>")
+@command("give-giveaway", "give-giveaway <giveawayId> <fairy>", scope=SCOPE_GLOBAL, requiredTargetIndex=1)
 def giveGiveaway(ctx) -> str:
     giveawayId = ctx.intArg(0)
     targetId = ctx.targetId(1)
@@ -38,9 +25,7 @@ def _award(ctx, avatarId: int, giveawayId: int) -> str:
     if definition is None:
         ctx.fail(f"no giveaway {giveawayId} in GiveawaySpawnData")
 
-    # Record it either way, but only say "already had it" when this is the call
-    # that failed to claim -- that is the difference between handing out a
-    # first copy and overriding the once-only rule.
+    # record it either way, only say already had it when this call failed to claim
     claimed = GiveawayReward.claim(ctx.air, avatarId, giveawayId)
 
     if not GiveawayReward.award(

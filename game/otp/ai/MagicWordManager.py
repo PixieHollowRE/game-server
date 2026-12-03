@@ -558,10 +558,13 @@ class MagicWordManager(DistributedObject.DistributedObject):
             inputState.set('debugRunning', inputState.isSet('debugRunning') != True)
 
     def d_setMagicWord(self, magicWord, avId, zoneId):
-        self.sendUpdate('setMagicWord', [magicWord,
-         avId,
-         zoneId,
-         base.cr.userSignature])
+        manager = getattr(self.cr, 'fairiesMagicWordManager', None)
+        if manager is None:
+            self.notify.warning('FairiesMagicWordManager is not available')
+            return
+
+        manager.sendUpdate('setMagicWord', [
+            magicWord, avId, zoneId, base.cr.userSignature])
 
     def b_setMagicWord(self, magicWord, avId=None, zoneId=None):
         if self.cr.wantMagicWords:

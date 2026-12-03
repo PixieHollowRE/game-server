@@ -392,7 +392,7 @@ FACE_TO_EYE_OFFSET = -500
 # TYPE_HOME_PREVIEW_ID (58) * IDS_PER_TYPE (500).
 HOME_ITEM_ID_OFFSET = 29000
 
-# Type ids past the end of ITEM_TYPES that we still need to recognise -- a
+# Type ids past the end of ITEM_TYPES that we still need to recognize -- a
 # giveaway can reward any of these, and get_item_type has no name for them
 # because they never become an avatar.items row. Numbers are the client's
 # FairiesConstants.as TYPE_*_ID, which is also what Util.getCategory buckets.

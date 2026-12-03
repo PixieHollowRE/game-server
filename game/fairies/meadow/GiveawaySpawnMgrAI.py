@@ -10,9 +10,14 @@ Started once by FairiesAIRepository.createObjects().
 """
 
 from direct.directnotify import DirectNotifyGlobal
+from direct.task.TaskManagerGlobal import taskMgr
 
 from game.fairies.meadow.DistributedGiveawayAI import DistributedGiveawayAI
 from game.fairies.meadow.GiveawaySpawnData import GIVEAWAY_DEFS, PLACEMENTS
+from game.fairies.uberdog.HolidayManagerUD import getActiveTags
+
+# how often a holiday's giveaways are put out or taken in, the holiday switch itself is read every 10s
+HOLIDAY_CHECK_SECONDS = 30
 
 
 class GiveawaySpawnMgrAI:
@@ -23,22 +28,48 @@ class GiveawaySpawnMgrAI:
         self.giveaways: list[DistributedGiveawayAI] = []
 
     def start(self) -> None:
-        for placement in PLACEMENTS:
+        self.placed: dict[int, DistributedGiveawayAI] = {}
+        self.syncHoliday()
+        taskMgr.doMethodLater(HOLIDAY_CHECK_SECONDS, self.holidayTask, "giveaway-holiday-sync")
+
+        self.notify.info("Placed %d giveaways" % len(self.giveaways))
+
+    def holidayTask(self, task):
+        self.syncHoliday()
+        return task.again
+
+    def syncHoliday(self) -> None:
+        # a holiday giveaway stands only while its holiday is on, and comes down when it ends,
+        # otherwise the art (and a label with nothing to collect) lingers all year
+        tags = set(getActiveTags())
+
+        for index, placement in enumerate(PLACEMENTS):
             if not placement.enabled:
                 continue
 
             definition = GIVEAWAY_DEFS.get(placement.key)
 
             if definition is None:
-                self.notify.warning(
-                    "no giveaway %d to place in zone %d"
-                    % (placement.key, placement.zone_id)
-                )
+                if index not in self.placed:
+                    self.notify.warning(
+                        "no giveaway %d to place in zone %d"
+                        % (placement.key, placement.zone_id)
+                    )
+                    self.placed[index] = None
                 continue
 
-            self.giveaways.append(self.place(definition, placement))
+            live = not definition.holiday_tag or definition.holiday_tag in tags
+            giveaway = self.placed.get(index)
 
-        self.notify.info("Placed %d giveaways" % len(self.giveaways))
+            if live and giveaway is None:
+                giveaway = self.place(definition, placement)
+                self.placed[index] = giveaway
+                self.giveaways.append(giveaway)
+            elif not live and giveaway is not None:
+                self.giveaways.remove(giveaway)
+                self.placed[index] = None
+                giveaway.requestDelete()
+                self.notify.info("took down giveaway %d in zone %d" % (placement.key, placement.zone_id))
 
     def place(self, definition, placement) -> DistributedGiveawayAI:
         giveaway = DistributedGiveawayAI(self.air)
@@ -55,17 +86,23 @@ class GiveawaySpawnMgrAI:
         )
         giveaway.setRewardAmount(definition.reward_amount)
 
-        # itemID is the reward, not the art; the client picks art off giveawayID
+        # Inherited spawn stack fields. itemID is the *reward*, not the art --
+        # the client picks the art off giveawayID and only uses itemID to decide
+        # which inventory limit to size-check before letting the fairy click.
         giveaway.setItemID(definition.reward_item_id)
-        giveaway.setName(definition.display_name)
+        # The client labels a stack with its name like an ingredient's, which on a trick-or-treat
+        # pumpkin names the prize before anyone has spoken to it
+        giveaway.setName("" if definition.phrase_only else definition.display_name)
         giveaway.setPosition(placement.x, placement.y)
         giveaway.setColorIDs(list(definition.color_ids))
 
-        # Client never renders a count on giveaway art, whatever reward_amount is
+        # One item, one serving: a giveaway is always a single thing, and the
+        # client never renders a count on giveaway art.
         giveaway.setItemCount(1)
         giveaway.setServingSize(1)
 
-        # No spawnMgr — that hook respawns collected stacks, which giveaways never do
+        # Deliberately no spawnMgr. That hook is how a collected ingredient
+        # stack tells its pool to delete and respawn it; a giveaway does neither.
         giveaway.generateWithRequired(placement.zone_id)
 
         self.notify.debug(
