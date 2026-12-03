@@ -14,7 +14,7 @@ dofile("config.lua")
 -- Discord is a convenience on top, and is skipped when no webhook is set.
 local API_BASE
 if PRODUCTION_ENABLED then
-    API_BASE = "https://fairies.sunrise.games/fairies/api/internal/"
+    API_BASE = "https://pixie-hollow.sunrise.games/fairies/api/internal/"
 else
     API_BASE = "http://127.0.0.1/fairies/api/internal/"
 end
