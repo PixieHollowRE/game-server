@@ -58,7 +58,7 @@ K = -math.log(1 - 0.75)  # ≈ 1.3863
 # ════════════════════════════════════════════════════════════════════════════════════ #
 def calc_tier_reward(norm: float, tier: TierDef) -> int:
     """
-    Return the ingredient quantity for one tier given a normalized score.
+    Return the ingredient quantity for one tier given a normalised score.
 
     norm        -- playerScore / badgeThreshold (can exceed 1.0)
     tier        -- TierDef with max_qty, power, and floor

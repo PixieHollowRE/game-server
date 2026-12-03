@@ -8,11 +8,25 @@ from game.fairies.badges import badge_events, badge_lookup, badge_xml
 from game.fairies.badges.badge_state import STATUS_ACTIVE, STATUS_EARNED
 from game.fairies.daily.TimeUtils import to_pacific
 
-# chapters tracked from first login, the rest of the book is left alone
-# 1 starter, 2 friends, 3 explore, 7 games, 10 ingredients, 12 quests, 14 parties, 17 wilderness, 18-20 crafts, 21 donations, 22 pets, 24 tearoom, 26 gardens
-TRACKED_CHAPTER_IDS = (1, 2, 3, 7, 10, 12, 14, 17, 18, 19, 20, 21, 22, 24, 26)
+# Chapters tracked from a fairy's first login. Everything else in the book is
+# left alone for now.
+#
+# Chapter 1  - Starter Badges
+# Chapter 2  - Friendship
+# Chapter 3  - Exploration (seasonal Meadow Explorer badges)
+# Chapter 7  - Talent Games
+# Chapter 10 - Ingredients
+# Chapter 18 - Baking     (practice + personal ladders; tier-1 Helper is in ch.1)
+# Chapter 19 - Tinkering  (practice + personal ladders; tier-1 Helper is in ch.1)
+# Chapter 20 - Tailoring  (practice + personal ladders; tier-1 Helper is in ch.1)
+# Chapter 21 - Donations  (wardrobe + storage ladders)
+# Chapter 24 - Tearoom Games (Crazy Cakes + Two for Tea Fan ladders)
+TRACKED_CHAPTER_IDS = (1, 2, 3, 7, 10, 18, 19, 20, 21, 24)
 
-# badges left off the page entirely (unused content)
+# Badges to leave off the page entirely, for content that is unused. Usually a
+# badge inside a tracked chapter, but a badge dropped from INCLUDED_BADGES
+# belongs here too: fairies who logged in while it was included still carry its
+# row, and this is what keeps that row from being sent.
 EXCLUDED_BADGE_IDS = frozenset({
     10821,  # Royal Wardrobe and Storage Donation
     10822,  # Mainland Sorter
@@ -20,8 +34,19 @@ EXCLUDED_BADGE_IDS = frozenset({
     10824,  # Flitterific Mainland Sorter
 })
 
-# badges tracked one at a time outside the chapters above
-# earned is given the first time we see the fairy, active accumulates normally
+# Badges tracked one at a time outside TRACKED_CHAPTER_IDS: each gets its own
+# row and its own page unlocks, but the rest of that badge's chapter does not
+# come along for the ride. The mirror image of EXCLUDED_BADGE_IDS, which
+# subtracts a badge from a chapter that *is* tracked -- this adds one from a
+# chapter that isn't.
+#
+# Value is the status the row is created with:
+#   STATUS_EARNED - granted the moment the fairy is first seen, the way
+#                    Founding Fairy always has been. Use this for something
+#                    there is no way to earn after the fact.
+#   STATUS_ACTIVE  - given a row and a visible page, then left to accumulate
+#                    normally through badge_events, same as anything in a
+#                    tracked chapter.
 FOUNDING_FAIRY = 10573
 NEW_FAIRY = 10574
 
@@ -80,6 +105,14 @@ INCLUDED_PAGE_IDS = _pageIdsForBadges(INCLUDED_BADGES)
 
 
 class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
+    """
+    Owns every fairy's badge progress.
+
+    The districts have no badge state of their own: they raise events (see
+    badge_events) and this object decides what that means, writes it to
+    badgeData on the fairy, and tells the client.
+    """
+
     def __init__(self, air) -> None:
         super().__init__(air)
 
@@ -104,7 +137,9 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         if rows is None:
             return
 
-        # drop the row on the way out instead of deleting it, so un-excluding brings back progress
+        # A fairy who logged in before a badge was excluded still has its row.
+        # Drop it on the way out rather than deleting it, so that un-excluding
+        # the badge later hands them back the progress they had.
         rows = [row for row in rows if row["badgeId"] not in EXCLUDED_BADGE_IDS]
 
         earnedBadges = [
@@ -134,7 +169,10 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         self._accumulate(avatarId, eventId, 1)
 
     def accumulate(self, avatarId: int, eventId: int, amount: int) -> None:
-        # meadow explorer sends the zone id in the amount slot and we dedupe it
+        # Meadow Explorer badges count distinct zones rather than occurrences, so
+        # their visits arrive over this same field (see
+        # FairiesBadgeManagerAI.d_exploreMeadow) with the zoneId in the amount
+        # slot, and branch off to a path that dedupes them.
         if eventId == badge_events.EVENT_EXPLORE_MEADOW:
             self._exploreMeadow(avatarId, amount)
             return
@@ -142,24 +180,40 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         self._accumulate(avatarId, eventId, amount)
 
     def giveBadge(self, avatarId: int, badgeId: int) -> None:
+        """
+        Award a badge the district has already decided is earned (see
+        FairiesBadgeManagerAI.d_giveBadge) -- currently only minigame High
+        Scores, whose threshold is checked on the AI.
+
+        There is no progress to bank, so this jumps straight to earned, but it
+        still goes through the same guards as _addProgress: an excluded or
+        Member-only badge is refused here too, and _awardBadge only touches a
+        tracked ACTIVE row, so re-beating the score after earning it no-ops.
+        """
         if badgeId in EXCLUDED_BADGE_IDS:
             return
 
         if badge_xml.is_velvet_rope_restricted(badgeId) and not self.air.isAvatarPaid(avatarId):
             return
 
-        # store the goal as progress, high score badges never show the number
+        # Store the goal as progress for a tidy book, the way an accumulated
+        # award lands on its goal. High Score badges render "Keep working!"
+        # until earned rather than "#CURRENT# of #GOAL#", so the exact number
+        # never shows; fall back to 0 if the badge somehow has no goal.
         goal = badge_xml.get_goal(badgeId) or 0
-
-        # no row yet (untracked chapter), so create one earned and show its page first
-        if not any(row["badgeId"] == badgeId for row in self._badgeRows(avatarId)):
-            self._ensurePageUnlocked(avatarId, badgeId)
-            self._awardOneShot(avatarId, badgeId)
-            return
-
         self._awardBadge(avatarId, badgeId, goal)
 
     def unlockBadge(self, avatarId: int, badgeId: int) -> None:
+        """
+        Give a fairy a fresh, unearned row for a badge -- creating it if they
+        have never had one, resetting it if they have.
+
+        Only the magic words send this (see FairiesBadgeManagerAI.d_unlockBadge).
+        It is deliberately blunt: `get-badge` needs a row to exist before
+        giveBadge can award it, and `clear-visited-meadows` needs an earned
+        Meadow Explorer badge taken back to zero, and both are the same write.
+        Anything earned this way is lost, which is what a GM asking for it wants.
+        """
         if badgeId in EXCLUDED_BADGE_IDS:
             self.notify.warning(f"unlockBadge: badgeId={badgeId} is excluded")
             return
@@ -190,10 +244,16 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
                 {"_id": avatarId}, {"$push": {"badgeData.badges": row}}
             )
 
-        # the client never moves a badge back to unearned, so send a fresh badgeUnlocked
+        # The client keeps earned badges and in-progress badges in separate maps
+        # and never moves one back, so a reset row has to arrive as a fresh
+        # badgeUnlocked for the book to show it as unearned again.
         self.sendUpdateToAvatarId(avatarId, "badgeUnlocked", [[badgeId, 0]])
 
     def unlockPage(self, avatarId: int, pageId: int) -> None:
+        """
+        Show a fairy a page of the badge book they can't see yet, along with the
+        progress rows for whatever is on it.
+        """
         badges = badge_lookup.get_badges_for_page(pageId)
 
         if not badges:
@@ -208,7 +268,9 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
             self.notify.warning(f"unlockPage: no fairy document for avId={avatarId}")
             return
 
-        # badges the fairy has no row for are left out of the page
+        # pageUnlocked carries the progress of everything on the page; a badge
+        # the fairy has no row for simply isn't listed, the same way avatarOnline
+        # leaves untracked badges out.
         onPage = {badge["id"] for badge in badges}
         rows = self._badgeRows(avatarId)
         progress = [
@@ -236,79 +298,10 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         for badgeId in badge_events.get_badges_for_event(eventId):
             self._addProgress(avatarId, badgeId, amount)
 
-        for badgeId, itemIds in badge_events.get_conditional_badges(eventId):
-            if self._isWearing(avatarId, itemIds):
-                self._awardOneShot(avatarId, badgeId)
-
-    def _isWearing(self, avatarId: int, itemIds) -> bool:
-        return self.air.mongoInterface.mongodb.fairies.count_documents(
-            {
-                "_id": avatarId,
-                "avatar.items": {
-                    "$elemMatch": {"location": "Equipped", "item_id": {"$in": list(itemIds)}}
-                },
-            },
-            limit=1,
-        ) > 0
-
-    def _ensurePageUnlocked(self, avatarId: int, badgeId: int) -> None:
-        page = badge_lookup.get_page_for_badge(badgeId)
-
-        if page is None:
-            return
-
-        fairy = self.air.mongoInterface.mongodb.fairies.find_one(
-            {"_id": avatarId}, {"badgeData.unlockedPages": 1}
-        )
-        unlocked = ((fairy or {}).get("badgeData") or {}).get("unlockedPages") or []
-
-        if page["id"] not in unlocked:
-            self.unlockPage(avatarId, page["id"])
-
-    def _awardOneShot(self, avatarId: int, badgeId: int) -> None:
-        if badgeId in EXCLUDED_BADGE_IDS:
-            return
-
-        if badge_xml.is_velvet_rope_restricted(badgeId) and not self.air.isAvatarPaid(avatarId):
-            return
-
-        dateEarned = datetime.now(timezone.utc)
-        goal = badge_xml.get_goal(badgeId) or 0
-        fairies = self.air.mongoInterface.mongodb.fairies
-
-        earned = fairies.update_one(
-            {
-                "_id": avatarId,
-                "badgeData.badges": {
-                    "$elemMatch": {"badgeId": badgeId, "status": {"$ne": STATUS_EARNED}}
-                },
-            },
-            {
-                "$set": {
-                    "badgeData.badges.$.status": STATUS_EARNED,
-                    "badgeData.badges.$.dateEarned": dateEarned,
-                    "badgeData.badges.$.progress": goal,
-                }
-            },
-        )
-
-        if not earned.modified_count:
-            row = self._newRow(badgeId, STATUS_EARNED, dateEarned)
-            row["progress"] = goal
-            pushed = fairies.update_one(
-                {"_id": avatarId, "badgeData.badges.badgeId": {"$ne": badgeId}},
-                {"$push": {"badgeData.badges": row}},
-            )
-
-            if not pushed.modified_count:
-                return
-
-        self.sendUpdateToAvatarId(
-            avatarId, "badgeAcquired", [[badgeId, self._formatDateEarned(dateEarned)]]
-        )
-
     def _addProgress(self, avatarId: int, badgeId: int, amount: int) -> None:
-        # excluded badges must not accumulate from an old row, badgeAcquired puts it back on the page
+        # An excluded badge must not accumulate even where an old row survives:
+        # left alone it would fill up unseen and eventually award itself, and
+        # badgeAcquired is enough to put it back on the page.
         if badgeId in EXCLUDED_BADGE_IDS:
             return
 
@@ -340,7 +333,10 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         previous = fairy["badgeData"]["badges"][0]["progress"]
         progress = previous + amount
 
-        # the client adds the delta, so send what landed and never count past the goal
+        # The client does `progress += delta` rather than taking an absolute, so
+        # send what actually landed, and never count past the goal. The max()
+        # matters if a goal is ever lowered in the XML below what someone has
+        # already banked -- without it the client would be sent a negative.
         applied = max(0, min(amount, goal - previous))
 
         if applied:
@@ -350,6 +346,15 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
             self._awardBadge(avatarId, badgeId, goal)
 
     def _exploreMeadow(self, avatarId: int, zoneId: int) -> None:
+        """
+        Advance a seasonal Meadow Explorer badge for visiting one of its meadows.
+
+        Unlike the accumulated badges these count *distinct* zones: the meadows a
+        fairy has already stood in are kept as a set on the badge row, so
+        re-entering one can never advance it twice. The district fires this on
+        every entry and leaves the deduping to us, since we are the one writer
+        that sees every district.
+        """
         badgeId = badge_events.get_meadow_badge_for_zone(zoneId)
 
         if badgeId is None:
@@ -440,6 +445,21 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         )
 
     def _ensureTrackedBadges(self, avatarId: int):
+        """
+        Make sure this fairy has a row for every badge in a tracked chapter or
+        in INCLUDED_BADGES, and can see the pages they live on, then return
+        (rows, unlockedPages) as they now stand.
+
+        The client will not render progress for a badge it has not been told
+        about, so the rows have to exist before anything can accumulate. A fairy
+        who last logged in before a chapter was tracked, or before a badge was
+        added to INCLUDED_BADGES, picks up its row here.
+
+        Every fairy gets every tracked row regardless of membership -- see
+        TRACKED_CHAPTER_IDS. Nothing is ever taken away either, so a lapsed
+        member keeps their pages and whatever they earned; their Member badges
+        just stop accumulating, which _addProgress handles.
+        """
         fairies = self.air.mongoInterface.retrieveDocs("fairies", avatarId, "_id")
 
         if not fairies:
@@ -499,8 +519,9 @@ class FairiesBadgeManagerUD(DistributedObjectGlobalUD):
         }
 
     def _formatDateEarned(self, dateEarned) -> str:
-        # the badge panel shows this as is in "earned on", bad dates become an empty string
-        if not isinstance(dateEarned, datetime):
+        # The badge panel substitutes this straight into "Earned on #DATE#"
+        # without parsing it, so the format is ours to choose.
+        if not dateEarned:
             return ""
 
         local = to_pacific(dateEarned)

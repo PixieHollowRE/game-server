@@ -1,23 +1,28 @@
-from game.fairies.ai.StaffTiers import MODERATOR
+"""
+Magic words for the weekly and seasonal high score boards.
+
+The districts hold no board state, so both of these are messages to
+LeaderBoardMgrUD, which decides whether a score places and owns the rows.
+"""
+
 from game.fairies.leaderboard.leaderboard_period import TYPE_SEASONAL, TYPE_WEEKLY
-from game.fairies.magicwords.registry import SCOPE_GLOBAL, command
+from game.fairies.magicwords.registry import command
 
 
-@command("game-score", "game-score <gameId> <score> [fairy]", scope=SCOPE_GLOBAL, targetArgCount=2)
+@command("game-score", "game-score <gameId> <score>")
 def gameScore(ctx) -> str:
     gameId = ctx.intArg(0)
     score = ctx.intArg(1)
-    targetId = ctx.actingOnId(2)
 
     # Submitted unconditionally: the uberdog holds the per-game threshold and
     # keeps the score only if it beats both that and the fairy's own best this
     # period, which is exactly what a real finished run does.
-    ctx.air.leaderBoardManager.d_putToLeaderBoard(targetId, gameId, score)
+    ctx.air.leaderBoardManager.d_putToLeaderBoard(ctx.avatar.doId, gameId, score)
 
-    return f"submitted {score} on game {gameId} for fairy {targetId}"
+    return f"submitted {score} on game {gameId}"
 
 
-@command("lb-rollover", "lb-rollover <weekly|seasonal>", tier=MODERATOR, scope=SCOPE_GLOBAL)
+@command("lb-rollover", "lb-rollover <weekly|seasonal>")
 def lbRollover(ctx) -> str:
     boardType = _readBoardType(ctx)
 

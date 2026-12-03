@@ -6,7 +6,7 @@ from game.fairies.daily.TimeUtils import get_season
 
 # A handful of signs use a different asset per season. The name in GATEWAYS stays
 # the canonical one all year (other server code keys off it, e.g.
-# IngredientSpawnData._TUNED_EXCLUSIONS) - only the name handed to the client gets
+# IngredientSpawnData._TUNED_EXCLUSIONS) — only the name handed to the client gets
 # swapped, by get_gateway_name(). Season keys must match TimeUtils.SEASON_NAMES.
 SEASONAL_NAMES: dict[str, dict[str, str]] = {
     # Pixie Postings (Havendish Square)

@@ -104,10 +104,10 @@ def draw_daily_spin(
     n: int = 3,
 ) -> list[PoolItem]:
     """
-    excluded_badge_ids: badges already earned - server-authoritative,
+    excluded_badge_ids: badges already earned — server-authoritative,
         we should never trust the client mask for this.
     excluded_categories: whole categories to skip (WARDROBE if wardrobe
-        full, HOME if storage full) - client mask is fine to trust here,
+        full, HOME if storage full) — client mask is fine to trust here,
         worst case is that a full-inventory player gets an ungrantable item.
     """
     candidates = [

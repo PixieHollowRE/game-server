@@ -4,9 +4,7 @@ class MongoInterface:
     def __init__(self, air):
         self.air = air
 
-        # a date outside what datetime can hold (a bad import, a hand edit) comes back as a DatetimeMS rather than
-        # raising out of whichever cursor happened to touch it, which would take the whole district down
-        client = MongoClient(config.GetString("mongodb-host"), datetime_conversion="DATETIME_AUTO")
+        client = MongoClient(config.GetString("mongodb-host"))
         self.mongodb = client[config.GetString("mongodb-name")]
 
     def retrieveDocs(self, dclass: str, doId: int, queryField: str = "ownerDoId", fields: dict = None) -> list:

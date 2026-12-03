@@ -34,7 +34,6 @@ SHOP = NPCShop(
                 ShopItem(itemId=7004, price=40, goldPrice=4, color1=121, color2=0), # Daisy Pink Petal Candle
                 ShopItem(itemId=7571, price=40, goldPrice=4, color1=46, color2=79), # Bark Brown Bear Doll
                 ShopItem(itemId=7505, price=40, goldPrice=4, color1=110, color2=0), # Rosy Pink Crocus Bulb Pitcher
-                ShopItem(itemId=7622, price=40, goldPrice=4), # Bubble'n'Boil Kettle, quests 419, 424 and 556 send you here for it
             ],
         ),
         ShopCollection(

@@ -29,7 +29,6 @@ claim is conditional and gets released when the payout fails.
 
 from direct.directnotify import DirectNotifyGlobal
 
-from game.fairies.fairy.npc.QuestMgr import QuestMgr
 from game.fairies.meadow import GiveawayReward
 from game.fairies.meadow.DistributedSpawnStackAI import DistributedSpawnStackAI
 
@@ -48,10 +47,7 @@ class DistributedGiveawayAI(DistributedSpawnStackAI):
         # Server-side only; reaches the client as acquisitionResponse.
         self.membersOnly: bool = False
 
-        # Server-side only. The colors the reward is dyed with when it is paid
-        # out -- unrelated to setColorIDs, which is the meadow art. There is no
-        # .dc field for these because the client never needs them until the
-        # item is already in its inventory.
+        # Server-side only, and unrelated to setColorIDs (the meadow art)
         self.rewardColor1: int = 0
         self.rewardColor2: int = 0
         self.rewardAmount: int = 1
@@ -59,9 +55,6 @@ class DistributedGiveawayAI(DistributedSpawnStackAI):
         # What the fairy's collected list records; 0 falls back to giveawayID
         self.claimId: int = 0
         self.phraseOnly: bool = False
-
-        # (questId, step, bit) for a quest hunt item, see HuntSpawnMgrAI
-        self.hunt: tuple[int, int, int] | None = None
 
     # ── required fields ──────────────────────────────────────────────────── #
 
@@ -105,9 +98,6 @@ class DistributedGiveawayAI(DistributedSpawnStackAI):
     def setPhraseOnly(self, phraseOnly: bool) -> None:
         self.phraseOnly = phraseOnly
 
-    def setHunt(self, questId: int, step: int, bit: int) -> None:
-        self.hunt = (questId, step, bit)
-
     def _claimKey(self) -> int:
         return self.claimId or self.giveawayID
 
@@ -122,13 +112,9 @@ class DistributedGiveawayAI(DistributedSpawnStackAI):
 
     def setEligible(self, bogus: int) -> None:
         avId = self.air.getAvatarIdFromSender()
+        collected = GiveawayReward.has_collected(self.air, avId, self._claimKey())
 
-        if self.hunt:
-            eligible = QuestMgr.getInstance().canFindHuntItem(self.air, avId, *self.hunt)
-        else:
-            eligible = not GiveawayReward.has_collected(self.air, avId, self._claimKey())
-
-        self.sendUpdateToAvatarId(avId, "setEligible", [1 if eligible else 0])
+        self.sendUpdateToAvatarId(avId, "setEligible", [0 if collected else 1])
 
     def setCollectRequest(self, bogus: int) -> None:
         avId = self.air.getAvatarIdFromSender()
@@ -139,14 +125,7 @@ class DistributedGiveawayAI(DistributedSpawnStackAI):
                 f"No avatar present on AI for setCollectRequest: {avId}"
             )
             return
-
-        if self.hunt:
-            # finding it is the whole reward, it counts toward the quest instead of paying out
-            if QuestMgr.getInstance().recordHuntFind(self.air, avId, *self.hunt):
-                # takes it down now if nobody else on the district still needs it
-                self.air.huntSpawnMgr.sync()
-            return
-
+        
         if self.phraseOnly:
             # A click would skip the basket and range rules
             self.notify.debug(

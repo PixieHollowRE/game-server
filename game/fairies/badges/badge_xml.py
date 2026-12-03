@@ -1,3 +1,21 @@
+"""
+The bits of the client's badges.xml the server needs to agree with it on.
+
+Two things live here, both read from the client's own copy rather than
+duplicated server-side:
+
+  goals       -- <goals><goal10592>5</goal10592>. The same number the badge book
+                 renders into "#CURRENT# of #GOAL#", so reading it is what keeps
+                 the threshold we award at and the threshold the player is shown
+                 from drifting apart.
+
+  velvet rope -- the velvetRope attribute on <copy><name10592 velvetRope="0">,
+                 marking a badge Member-only.
+
+Loaded on first use and cached, since badges.xml only changes when the XML data
+is redeployed (which restarts the uberdog anyway).
+"""
+
 import re
 import xml.etree.ElementTree as ET
 
@@ -34,7 +52,9 @@ def _parse(path) -> tuple[dict[int, int], dict[int, str]]:
 
         goals[int(match.group(1))] = int(text)
 
-    # keep the attribute as written, the client treats absent and empty differently from "0"
+    # Keep the attribute exactly as written, including absent (None) and empty,
+    # because the client distinguishes those from "0" -- see
+    # is_velvet_rope_restricted.
     velvetRope = {}
     for element in copyNode:
         match = _NAME_TAG.match(element.tag)
@@ -60,7 +80,16 @@ def get_goal(badge_id: int) -> int | None:
 
 
 def is_velvet_rope_restricted(badge_id: int) -> bool:
-    """member only check, mirrors the client: no velvetRope attribute means restricted"""
+    """
+    Whether a badge is Member-only.
+
+    This mirrors BadgeItem.isVelvetRopeRestricted in framework.swf exactly,
+    quirks included: the client starts from 1 (restricted) and only climbs down
+    if the attribute is present and parses as a number, so a badge with no
+    velvetRope attribute at all is Member-only. Most of the higher Ingredient
+    tiers are exactly that -- only the base tiers say velvetRope="0" -- so
+    getting this backwards would hand out every Member badge for free.
+    """
     load()
     raw = _velvetRope.get(badge_id)
 

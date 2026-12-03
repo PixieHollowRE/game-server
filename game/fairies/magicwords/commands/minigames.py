@@ -1,3 +1,12 @@
+"""
+Magic words for the Tearoom's two multiplayer table games -- Two For Tea (the
+memory game) and Crazy Cakes (Crazy Eights).
+
+All of these need the game instance the GM is actually sitting at. The tables
+aren't indexed anywhere, so they are found by scanning doId2do for whichever
+instance has the caller on its roster.
+"""
+
 from game.fairies.magicwords.registry import command
 from game.fairies.minigame.DistributedMatchGameAI import (
     DistributedMatchGameAI,
@@ -18,8 +27,8 @@ from game.fairies.minigame.CrazyEightsConstants import (
     VALUE_POWER_3,
     VALUE_REVERSE,
     VALUE_SKIP,
-    getCardSuit,
-    getCardValue,
+    card_suit,
+    card_value,
 )
 
 # The four pixie-power wheel slots, named after the copy the client prints for
@@ -49,113 +58,106 @@ SPIN_RESULTS = {
 }
 
 
-# @command("reveal-match-cards", "reveal-match-cards [fairy]", targetArgCount=0)
-# def revealMatchCards(ctx) -> str:
-#     target = ctx.actingOn(0)
-#     game = _matchGameFor(ctx, target)
+@command("reveal-match-cards", "reveal-match-cards")
+def revealMatchCards(ctx) -> str:
+    game = _matchGameFor(ctx)
 
-#     game.d_revealBoard()
+    game.d_revealBoard()
 
-#     return f"revealed the board for fairy {target.doId} (until the next move redraws it)"
-
-
-# @command("match-spin-result", "match-spin-result <bonus|bonus2|badnews|shuffle|golden> [fairy]",
-#         targetArgCount=1)
-# def matchSpinResult(ctx) -> str:
-#     token = ctx.arg(0).lower()
-#     target = ctx.actingOn(1)
-#     game = _matchGameFor(ctx, target)
-
-#     if token in SPIN_RESULTS:
-#         result = SPIN_RESULTS[token]
-#     elif token.isdigit() and int(token) in SPIN_RESULTS.values():
-#         result = int(token)
-#     else:
-#         ctx.fail(f"unknown spin result {token!r} -- usage: {ctx.usage}")
-
-#     game.forcedSpinResult = result
-
-#     return f"next power spinner match at fairy {target.doId}'s table will land on {token}"
+    return "revealed the board (until the next move redraws it)"
 
 
-# @command("c8-spin-result", "c8-spin-result <extraturn|reverse|changecolor|drawone> [fairy]",
-#         targetArgCount=1)
-# def crazyEightsSpinResult(ctx) -> str:
-#     token = ctx.arg(0).lower()
-#     target = ctx.actingOn(1)
-#     game = _crazyEightsFor(ctx, target)
+@command("match-spin-result", "match-spin-result <bonus|bonus2|badnews|shuffle|golden>")
+def matchSpinResult(ctx) -> str:
+    game = _matchGameFor(ctx)
+    token = ctx.arg(0).lower()
 
-#     if token in POWER_SLOTS_BY_NAME:
-#         slot = POWER_SLOTS_BY_NAME[token]
-#     elif token.isdigit() and int(token) in POWER_SLOTS_BY_NAME.values():
-#         slot = int(token)
-#     else:
-#         ctx.fail(f"unknown spin result {token!r} -- usage: {ctx.usage}")
+    if token in SPIN_RESULTS:
+        result = SPIN_RESULTS[token]
+    elif token.isdigit() and int(token) in SPIN_RESULTS.values():
+        result = int(token)
+    else:
+        ctx.fail(f"unknown spin result {token!r} -- usage: {ctx.usage}")
 
-#     game.forcedPowerSlot = slot
+    game.forcedSpinResult = result
 
-#     return f"next pixie power card at fairy {target.doId}'s table will land on {token} (slot {slot})"
+    return f"next power spinner match will land on {token}"
 
 
-# @command("c8-hand", "c8-hand [fairy]", targetArgCount=0)
-# def crazyEightsHand(ctx) -> str:
-#     target = ctx.actingOn(0)
-#     game = _crazyEightsFor(ctx, target)
+@command("c8-spin-result", "c8-spin-result <extraturn|reverse|changecolor|drawone>")
+def crazyEightsSpinResult(ctx) -> str:
+    game = _crazyEightsFor(ctx)
+    token = ctx.arg(0).lower()
 
-#     hand = game.hands.get(target.doId, [])
+    if token in POWER_SLOTS_BY_NAME:
+        slot = POWER_SLOTS_BY_NAME[token]
+    elif token.isdigit() and int(token) in POWER_SLOTS_BY_NAME.values():
+        slot = int(token)
+    else:
+        ctx.fail(f"unknown spin result {token!r} -- usage: {ctx.usage}")
 
-#     if not hand:
-#         return f"fairy {target.doId}'s hand is empty"
+    game.forcedPowerSlot = slot
 
-#     return (f"top discard {_cardName(game.topDiscard)} | "
-#             f"{len(hand)} cards: " + ", ".join(_cardName(c) for c in hand))
+    return f"next pixie power card will land on {token} (slot {slot})"
 
 
-# @command("c8-deal", "c8-deal <count> [fairy]", targetArgCount=1)
-# def crazyEightsDeal(ctx) -> str:
-#     """Resize a fairy's own hand, to reach an end state without playing a whole round."""
-#     target = ctx.actingOn(1)
-#     game = _crazyEightsFor(ctx, target)
+@command("c8-hand", "c8-hand")
+def crazyEightsHand(ctx) -> str:
+    game = _crazyEightsFor(ctx)
 
-#     # One card is the floor: emptying the hand outright would skip the win path
-#     # entirely, which is usually the thing being tested.
-#     count = max(1, min(ctx.intArg(0), 20))
-#     avId = target.doId
-#     hand = game.hands.setdefault(avId, [])
+    hand = game.hands.get(ctx.avatar.doId, [])
 
-#     while len(hand) > count:
-#         game.deck.append(hand.pop())
+    if not hand:
+        return "your hand is empty"
 
-#     if len(hand) < count:
-#         game.drawCardsFromDeck(avId, count - len(hand))
+    return (f"top discard {_cardName(game.topDiscard)} | "
+            f"{len(hand)} cards: " + ", ".join(_cardName(c) for c in hand))
 
-#     game.d_setGameData()
-#     game.d_setPlayerData(avId)
 
-#     return f"fairy {avId}'s hand is now {len(hand)} card(s)"
+@command("c8-deal", "c8-deal <count>")
+def crazyEightsDeal(ctx) -> str:
+    """Resize your own hand, to reach an end state without playing a whole round."""
+    game = _crazyEightsFor(ctx)
+
+    # One card is the floor: emptying the hand outright would skip the win path
+    # entirely, which is usually the thing being tested.
+    count = max(1, min(ctx.intArg(0), 20))
+    avId = ctx.avatar.doId
+    hand = game.hands.setdefault(avId, [])
+
+    while len(hand) > count:
+        game.deck.append(hand.pop())
+
+    if len(hand) < count:
+        game.draw_cards(avId, count - len(hand))
+
+    game.d_setGameData()
+    game.d_setPlayerData(avId)
+
+    return f"your hand is now {len(hand)} card(s)"
 
 
 def _cardName(card) -> str:
-    value, suit = getCardValue(card), getCardSuit(card)
+    value, suit = card_value(card), card_suit(card)
     return f"{SUIT_NAMES.get(suit, suit)}-{VALUE_NAMES.get(value, value)}"
 
 
-def _matchGameFor(ctx, target):
-    return _tableFor(ctx, target, DistributedMatchGameAI, "Two For Tea")
+def _matchGameFor(ctx):
+    return _tableFor(ctx, DistributedMatchGameAI, "Two For Tea")
 
 
-def _crazyEightsFor(ctx, target):
-    return _tableFor(ctx, target, DistributedCrazyEightsAI, "Crazy Cakes")
+def _crazyEightsFor(ctx):
+    return _tableFor(ctx, DistributedCrazyEightsAI, "Crazy Cakes")
 
 
-def _tableFor(ctx, target, gameClass, label):
+def _tableFor(ctx, gameClass, label):
     game = next(
         (do for do in ctx.air.doId2do.values()
-         if isinstance(do, gameClass) and target.doId in do.players),
+         if isinstance(do, gameClass) and ctx.avatar.doId in do.players),
         None,
     )
 
     if game is None:
-        ctx.fail(f"fairy {target.doId} is not sitting at a {label} table")
+        ctx.fail(f"you are not sitting at a {label} table")
 
     return game

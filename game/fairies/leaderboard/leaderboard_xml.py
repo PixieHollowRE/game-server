@@ -70,11 +70,6 @@ def is_leaderboard_game(game_id: int) -> bool:
     return game_id in _thresholds
 
 
-def gameIds() -> list[int]:
-    load()
-    return list(_thresholds)
-
-
 def get_threshold(game_id: int) -> int | None:
     """The minimum score (or win count) needed to place on this game's board."""
     load()

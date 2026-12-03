@@ -3,15 +3,6 @@ from game.fairies.instance.DistributedInstanceBaseAI import DistributedInstanceB
 from game.fairies.leaderboard import leaderboard_xml
 from game.fairies.minigame.MinigameConstants import MINIGAME_DAILY_CHANCE
 from game.fairies.minigame.MinigameRewards import GAMES, calc_rewards
-from game.fairies.fairy.npc.QuestMgr import QuestMgr, QUEST_TYPE_TALENTGAME_SCORE
-
-# share of a level a badge threshold run is worth, a run pays in proportion to its score
-# the client never sends the difficulty (startGame and endGame carry 0), it only shows up through the score
-LEVEL_SHARE_AT_THRESHOLD = 0.25
-
-# Scoring past the threshold keeps paying, up to twice it.
-NORM_CAP = 2.0
-
 
 class DistributedTalentMinigameAI(DistributedInstanceBaseAI):
     def __init__(self, air) -> None:
@@ -61,35 +52,24 @@ class DistributedTalentMinigameAI(DistributedInstanceBaseAI):
         if eventId is not None:
             self.air.badgeManager.d_accumulate(avatarId, eventId)
 
-        # the high score badge is earned the first time one run clears the game's threshold
+        # The High Score badge, by contrast, is about the points: earned the
+        # first time a single run clears the game's threshold. GAMES holds that
+        # threshold (from minigames.xml); the badge manager awards it outright.
         game = GAMES.get(self.gameID)
         highScoreBadge = badge_events.GAME_TO_HIGH_SCORE_BADGE.get(self.gameID)
 
         if game is not None and highScoreBadge is not None and totalScore >= game.badge_threshold:
             self.air.badgeManager.d_giveBadge(avatarId, highScoreBadge)
 
-        # submit the run to the high score boards, the uberdog drops it if it falls short
+        # Submit the run to the weekly/seasonal high-score boards. The uberdog
+        # drops it if it falls short of the game's leaderboards.xml threshold, so
+        # the only gate here is whether the game has a board at all.
         if leaderboard_xml.is_leaderboard_game(self.gameID):
             self.air.leaderBoardManager.d_putToLeaderBoard(avatarId, self.gameID, totalScore)
-
-        QuestMgr.getInstance().addQuestGoalProgress(
-            self.air, avatarId, QUEST_TYPE_TALENTGAME_SCORE,
-            amount=totalScore, game_id=self.gameID)
-
-        self.air.experienceManager.grantLevelShareExp(
-            avatarId, self.levelShareForScore(totalScore), "talentGame")
 
         rewards = calc_rewards(self.gameID, totalScore)
         self._pendingRewards[avatarId] = rewards
         self.sendUpdateToAvatarId(avatarId, "setRewards", [rewards])
-
-    def levelShareForScore(self, totalScore: int) -> float:
-        # scores aren't comparable across games, so normalize against the badge threshold like the ingredient rewards do
-        game = GAMES.get(self.gameID)
-        if game is None or game.badge_threshold <= 0:
-            return 0.0
-        norm = min(NORM_CAP, max(0.0, totalScore / game.badge_threshold))
-        return norm * LEVEL_SHARE_AT_THRESHOLD
 
     def chooseReward(self, rewardId: int) -> None:
         avId = self.air.getAvatarIdFromSender()

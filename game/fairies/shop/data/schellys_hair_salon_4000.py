@@ -12,7 +12,7 @@ from game.fairies.shop.ShopHelpers import NPCShop, Shopkeeper
 # the fairy's DNA. The hairpiece collections write their itemId straight in
 # (hair_front is 5001-5133, hair_back 5501-5613, exactly as listed below).
 #
-# Colors are the exception: the shop lists them as 14xxx item ids, but the DNA
+# Colours are the exception: the shop lists them as 14xxx item ids, but the DNA
 # stores them bare -- 14077 "Sepia Brown" is hair_color 77. Hence the offset.
 COLOR_ID_OFFSET = -14000
 
@@ -151,14 +151,6 @@ SHOP = NPCShop(
                 ShopItem(itemId=5132, price=10, goldPrice=2), # Curly Ringlets Front
                 ShopItem(itemId=5133, price=10, goldPrice=2), # Flowery Waves Hair Front
                 
-                ShopItem(itemId=5061, price=10, goldPrice=2), # Fly Backwards
-                ShopItem(itemId=5060, price=10, goldPrice=2), # Hurricane Crop
-                ShopItem(itemId=5083, price=10, goldPrice=2), # Buzzed Do
-                ShopItem(itemId=5085, price=10, goldPrice=2), # Light Spikes
-                ShopItem(itemId=5095, price=10, goldPrice=2), # Shaggy Locks
-                ShopItem(itemId=5103, price=10, goldPrice=2), # Carefree Layers
-                ShopItem(itemId=5110, price=10, goldPrice=2), # Adventurer Pony
-                ShopItem(itemId=5098, price=10, goldPrice=2), # Short Twists
             ],
         ),
                 ShopCollection(
@@ -205,6 +197,22 @@ SHOP = NPCShop(
         ),
 
 
+        ShopCollection(
+            collectionId=4012, # Stylish Hair Fronts (Sparrowmen)
+            purchaseType=PurchaseType.DNA,
+            dnaFields=(("hair_front", 0),),
+            currencyId=INGREDIENTS["DAISY_PETALS"].id,
+            items=[
+                ShopItem(itemId=5061, price=10, goldPrice=2), # Fly Backwards
+                ShopItem(itemId=5060, price=10, goldPrice=2), # Hurricane Crop
+                ShopItem(itemId=5083, price=10, goldPrice=2), # Buzzed Do
+                ShopItem(itemId=5085, price=10, goldPrice=2), # Light Spikes
+                ShopItem(itemId=5095, price=10, goldPrice=2), # Shaggy Locks
+                ShopItem(itemId=5103, price=10, goldPrice=2), # Carefree Layers
+                ShopItem(itemId=5110, price=10, goldPrice=2), # Adventurer Pony
+                ShopItem(itemId=5098, price=10, goldPrice=2), # Short Twists
+            ],
+        ),
         ShopCollection(
             collectionId=4013, # Stylish Hair Backs (Sparrowmen)
             purchaseType=PurchaseType.DNA,
@@ -359,8 +367,8 @@ SHOP = NPCShop(
         ),
         ShopCollection(
             collectionId=4015, # Highlights
-            # Highlights are the second hair color, kept separate from 4014 so
-            # buying a new base color doesn't wipe them (hair_color2 of 0 means
+            # Highlights are the second hair colour, kept separate from 4014 so
+            # buying a new base colour doesn't wipe them (hair_color2 of 0 means
             # "no highlights", which is what most fairies have).
             purchaseType=PurchaseType.DNA,
             dnaFields=(("hair_color2", COLOR_ID_OFFSET),),

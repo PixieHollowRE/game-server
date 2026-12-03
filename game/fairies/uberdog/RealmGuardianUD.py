@@ -1,14 +1,10 @@
-from dataclasses import dataclass
-
 from direct.distributed.DistributedObjectGlobalUD import DistributedObjectGlobalUD
 from direct.distributed.PyDatagram import PyDatagram
 from direct.task import Task
 from direct.task.TaskManagerGlobal import taskMgr
 
-from game.fairies.distributed.RealmGlobals import (
-    CROWDED_LEVEL, IDEAL_LEVEL, OBJECT_TYPE_REALM, QUIET_LEVEL)
-from game.fairies.ai.FairiesAIMsgTypes import (
-    REALM_DELETE_REQUEST, REALM_MAIL_DELIVERED, REALM_PARTY_END_REQUEST)
+from game.fairies.distributed.RealmGlobals import OBJECT_TYPE_REALM
+from game.fairies.ai.FairiesAIMsgTypes import REALM_DELETE_REQUEST, REALM_MAIL_DELIVERED
 
 HOUSING_ZONE_OFFSET = 1000000000
 
@@ -32,26 +28,9 @@ DEFAULT_TEARDOWN_GRACE_SECS = 30
 
 # How long a fairy who has been handed a realm is held as an incoming occupant
 # before we assume the teleport was abandoned. Long enough to cover a slow
-# client's asset load, short enough that a canceled flight does not hold a slot
+# client's asset load, short enough that a cancelled flight does not hold a slot
 # against the occupancy cap for long.
 DEFAULT_RESERVATION_SECS = 60
-
-# How long a party carries on after its owner leaves their home before it is
-# ended for them (party-owner-away-grace). Long enough to ride out the owner's
-# own house reloading -- which a party starting makes happen -- and a quick trip
-# out and back.
-DEFAULT_PARTY_OWNER_AWAY_SECS = 120
-
-
-@dataclass
-class Party:
-    """The guardian's copy of a party running in some district's home realm."""
-    realmId: int
-    themeId: int
-    nameIds: list
-    public: int
-    startTime: int
-    ownerName: str = ""
 
 class RealmGuardianUD(DistributedObjectGlobalUD):
     def __init__(self, air) -> None:
@@ -75,9 +54,6 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         self.realmReservations: dict[int, set] = {}
         # avatarId -> the realm doId they are currently in
         self.avatarRealm: dict[int, int] = {}
-        # owner avatarId -> the party running in their home, as last reported by
-        # the district AI hosting it (REALM_PARTY_UPDATE)
-        self.parties: dict[int, Party] = {}
 
     def homeTeleportRequest(self, ownerId: int) -> None:
         # ownerId identifies whose home/garden is being entered. The requester
@@ -189,143 +165,11 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         self._reserveRealm(realmId, requesterId)
 
         self.sendUpdateToAvatarId(requesterId, "homeTeleportResponse", [
-            realmId,                         # realmId
-            ownerId + HOUSING_ZONE_OFFSET,   # zoneId (the owner's home zone)
-            status,                          # status
-            self._decorationFor(ownerId, realmId),  # pendingDecorationID
+            realmId,                        # realmId
+            ownerId + HOUSING_ZONE_OFFSET,  # zoneId (the owner's home zone)
+            status,                         # status
+            0                               # pendingDecorationID
         ])
-
-    # --- Parties ---
-
-    def handlePartyUpdate(self, realmId: int, ownerId: int, themeId: int,
-                          nameIds: list, public: int, startTime: int) -> None:
-        """
-        The district hosting `ownerId`'s home started, changed or (themeId 0)
-        ended their party.
-
-        We only keep a copy, but it's the copy the client sees first: a house
-        loads its party decorations from homeTeleportResponse, and the client
-        asks for that again the moment a party appears or disappears.
-        """
-        if self.realmToOwner.get(realmId) != ownerId:
-            # The realm was torn down, or its district restarted, while this
-            # was on its way.
-            self.notify.debug(
-                "Ignoring party update for realm %s, which isn't %s's home"
-                % (realmId, ownerId))
-            return
-
-        if not themeId:
-            self._clearParty(ownerId)
-            return
-
-        # The name only has to be looked up once per party; a later update (going
-        # public, say) keeps it.
-        existing = self.parties.get(ownerId)
-        ownerName = (existing.ownerName if existing is not None and existing.realmId == realmId
-                     else self._fairyName(ownerId))
-
-        self.parties[ownerId] = Party(
-            realmId, themeId, list(nameIds), public, startTime, ownerName)
-
-        # The owner is normally standing in the house when they start one. If
-        # they have already gone, the away clock starts now instead of never.
-        if self.avatarRealm.get(ownerId) != realmId:
-            self._scheduleOwnerAway(ownerId)
-
-    def requestPartyList(self, unused: int) -> None:
-        # PublicPartyBrowser (the "Fairy Parties!" board in Pixie Postings and the
-        # shops) asks every few seconds while it's open. It shows each party's
-        # name, host, how long it has been going and how busy the house is, and
-        # flies you to the host's home when you pick one.
-        requesterId = self.air.getAvatarIdFromSender()
-
-        publicParties = [
-            [
-                list(party.nameIds),               # partyName (int8[] of word indices)
-                ownerId,                           # ownerId
-                party.ownerName,                   # ownerName
-                self._partyPopulationLevel(party), # populationLevel (popStatus frame)
-                party.startTime,                   # startTime, epoch seconds
-                party.public,                      # publicFlag
-                party.themeId,                     # themeId
-            ]
-            for ownerId, party in self.parties.items()
-            if party.public
-        ]
-
-        self.sendUpdateToAvatarId(requesterId, "partyListResponse", [publicParties])
-
-    def _partyPopulationLevel(self, party: Party) -> int:
-        """Quiet / Ideal / Crowded for a house, measured against the home cap.
-
-        The same levels the shard chooser uses (RealmGlobals), but a house fills
-        up at home-realm-max-occupants rather than at a district's numbers.
-        """
-        capacity = self._maxHomeOccupants() or DEFAULT_MAX_HOME_OCCUPANTS
-        headcount = self._realmHeadcount(party.realmId)
-
-        if headcount * 3 >= capacity * 2:
-            return CROWDED_LEVEL
-        if headcount * 3 >= capacity:
-            return IDEAL_LEVEL
-        return QUIET_LEVEL
-
-    def _fairyName(self, avatarId: int) -> str:
-        fairy = self.air.mongoInterface.mongodb.fairies.find_one({"_id": avatarId}, {"name": 1})
-        return (fairy or {}).get("name") or ""
-
-    def _decorationFor(self, ownerId: int, realmId: int) -> int:
-        party = self.parties.get(ownerId)
-        return party.themeId if party is not None and party.realmId == realmId else 0
-
-    def _clearParty(self, ownerId: int) -> None:
-        self._cancelOwnerAway(ownerId)
-        self.parties.pop(ownerId, None)
-
-    def _partyOwnerAwaySecs(self) -> int:
-        return config.GetInt("party-owner-away-grace", DEFAULT_PARTY_OWNER_AWAY_SECS)
-
-    def _ownerAwayTaskName(self, ownerId: int) -> str:
-        return "PartyOwnerAway-%d" % ownerId
-
-    def _scheduleOwnerAway(self, ownerId: int) -> None:
-        if ownerId not in self.parties:
-            return
-
-        # Unlike the realm teardown timer this is not restarted: stepping out and
-        # back out again must not keep a party alive without its host forever.
-        if taskMgr.hasTaskNamed(self._ownerAwayTaskName(ownerId)):
-            return
-
-        taskMgr.doMethodLater(
-            self._partyOwnerAwaySecs(), self._ownerAwayTask,
-            self._ownerAwayTaskName(ownerId), extraArgs=[ownerId])
-
-    def _cancelOwnerAway(self, ownerId: int) -> None:
-        taskMgr.remove(self._ownerAwayTaskName(ownerId))
-
-    def _ownerAwayTask(self, ownerId: int) -> int:
-        party = self.parties.get(ownerId)
-        if party is None or self.avatarRealm.get(ownerId) == party.realmId:
-            return Task.done
-
-        self.notify.info(
-            "Ending %s's party in realm %s: the owner has been away from home"
-            % (ownerId, party.realmId))
-
-        # Forget it now rather than waiting for the district's REALM_PARTY_UPDATE,
-        # so nobody arriving in the meantime loads a party that is already over.
-        self._clearParty(ownerId)
-
-        districtChannel = self.air.districtInfo.get(self.realmToDistrict.get(party.realmId))
-        if districtChannel:
-            dg = PyDatagram()
-            dg.addServerHeader(districtChannel, self.air.ourChannel, REALM_PARTY_END_REQUEST)
-            dg.addUint32(party.realmId)
-            self.air.send(dg)
-
-        return Task.done
 
     # --- Post Office mail ---
 
@@ -391,7 +235,7 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         self._dropReservation(realmId, avatarId)
 
     def _reservationExpiredTask(self, realmId: int, avatarId: int) -> int:
-        # They never arrived: the teleport was canceled, rejected client-side,
+        # They never arrived: the teleport was cancelled, rejected client-side,
         # or the client dropped on the loading screen. Give the slot back, and
         # reclaim the realm if that leaves nobody in it -- a realm spawned for a
         # flight that never completed would otherwise sit there forever.
@@ -465,10 +309,6 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         self.realmOccupants.setdefault(realmId, set()).add(avatarId)
         self.avatarRealm[avatarId] = realmId
 
-        # A party's host is home again.
-        if avatarId == ownerId:
-            self._cancelOwnerAway(ownerId)
-
     def _removeOccupant(self, avatarId: int, realmId: int) -> None:
         if self.avatarRealm.get(avatarId) == realmId:
             self.avatarRealm.pop(avatarId, None)
@@ -478,10 +318,6 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         occupants = self.realmOccupants.get(realmId)
         if occupants is not None:
             occupants.discard(avatarId)
-
-        # The host left their own home; their party doesn't outlast them for long.
-        if self.realmToOwner.get(realmId) == avatarId:
-            self._scheduleOwnerAway(avatarId)
 
         if self._realmIsEmpty(realmId):
             self._scheduleTeardown(realmId)
@@ -523,7 +359,6 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
         self.realmReservations.pop(realmId, None)
         if ownerId is not None:
             self.ownerToRealm.pop(ownerId, None)
-            self._clearParty(ownerId)
 
         if districtId is not None:
             districtChannel = self.air.districtInfo.get(districtId)
@@ -553,7 +388,6 @@ class RealmGuardianUD(DistributedObjectGlobalUD):
             self.realmReservations.pop(realmId, None)
             if ownerId is not None:
                 self.ownerToRealm.pop(ownerId, None)
-                self._clearParty(ownerId)
             for avatarId in occupants:
                 self.avatarRealm.pop(avatarId, None)
             self.notify.info(

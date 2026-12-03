@@ -1,5 +1,5 @@
 """
-Runtime ingredient spawner - creates and manages spawn stack objects.
+Runtime ingredient spawner — creates and manages spawn stack objects.
 
 Reads configuration from IngredientSpawnData.makeIngredientSpawn(),
 makeBunchSpawn() and makeFixedBunchSpawn(), and creates one SpawnPool per active

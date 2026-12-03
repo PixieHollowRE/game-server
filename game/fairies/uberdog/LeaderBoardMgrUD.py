@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from direct.distributed.DistributedObjectGlobalUD import DistributedObjectGlobalUD
 
 from game.fairies.leaderboard import leaderboard_xml
-from game.fairies.leaderboard.leaderboardChampions import awardSeasonChampions
 from game.fairies.leaderboard.leaderboard_period import (
     TYPE_SEASONAL,
     TYPE_WEEKLY,
@@ -19,10 +18,7 @@ TOP_N = 10
 # already stops showing it the moment the period rolls (the key stops matching);
 # this is only cleanup, so a day's slack past the boundary is plenty and covers
 # minor clock skew between here and the mongod.
-TTL_GRACE = timedelta(days=7)
-
-CHAMPION_FIRST_CHECK = 60
-CHAMPION_CHECK_INTERVAL = 900
+TTL_GRACE = timedelta(days=1)
 
 
 class LeaderBoardMgrUD(DistributedObjectGlobalUD):
@@ -71,23 +67,6 @@ class LeaderBoardMgrUD(DistributedObjectGlobalUD):
         # passes" rather than a fixed lifetime from it.
         boards.create_index("expiresAt", expireAfterSeconds=0)
 
-        taskMgr.doMethodLater(
-            CHAMPION_FIRST_CHECK, self.championTask, self.uniqueName("seasonChampions")
-        )
-
-    def championTask(self, task):
-        try:
-            winners = awardSeasonChampions(
-                self.air.mongoInterface.mongodb, self.air.badgeManager
-            )
-        except Exception:
-            self.notify.warning("season champion check failed", exc_info=True)
-        else:
-            if winners is not None:
-                self.notify.info(f"season champions awarded: {winners}")
-
-        task.delayTime = CHAMPION_CHECK_INTERVAL
-        return task.again
 
     def putToLeaderBoard(self, avatarId: int, gameId: int, score: int) -> None:
         """

@@ -4,13 +4,11 @@ from game.fairies.instance.DistributedInstanceBaseAI import DistributedInstanceB
 from game.fairies.minigame.recipe import recipe_parser
 from game.fairies.ai.BakingAssets import BAKED_ITEMS
 from game.fairies.ai.FairiesConstants import get_item_type
-from game.fairies.fairy.npc.QuestMgr import QuestMgr, QUEST_TYPE_COMMUNITY_CRAFT
 
 DEFAULT_XML = XML / "recipes.xml"
 
 MIN_QUALITY = 0
 MAX_QUALITY = 100
-CRAFT_ZONE_OFFSET = 100001
 
 class DistributedCraftingMinigameAI(DistributedInstanceBaseAI):
     def __init__(self, air) -> None:
@@ -33,8 +31,7 @@ class DistributedCraftingMinigameAI(DistributedInstanceBaseAI):
         pass
 
     def getCommunityDyeIDList(self) -> list:
-        # practice dyes: red, blue, two pinks, apple green, snow white (quest 796 needs it)
-        return [45, 50, 53, 54, 38, 166]
+        return [45, 50, 53, 54, 38]
 
     def setRecipeChoice(self, recId, style):
         # Current Recipe ID, 1 or 2
@@ -54,21 +51,13 @@ class DistributedCraftingMinigameAI(DistributedInstanceBaseAI):
         recId, craftingStyle = choice
 
         if craftingStyle == 2:
-            # practice crafts make and spend nothing, but they count for the practice ladder
+            # CRAFT_STYLE_COMMUNITY: practice. Nothing is made and nothing is
+            # spent, but a practice craft is exactly what the practice ladder
+            # counts, so bank it before bailing out of the item-granting path.
             eventId = badge_events.PROFESSION_TO_PRACTICE_EVENT.get(self.professionId)
 
             if eventId is not None:
                 self.air.badgeManager.d_accumulate(avId, eventId)
-
-            # quest goals count the discipline code, not this instance's zone
-            QuestMgr.getInstance().addQuestGoalProgress(
-                self.air, avId, QUEST_TYPE_COMMUNITY_CRAFT, amount=1,
-                craft_zone=CRAFT_ZONE_OFFSET + self.professionId)
-
-            practiced = recipe_parser.parse_recipes(DEFAULT_XML, recId)
-            if practiced:
-                self.air.experienceManager.grantCraftExp(
-                    avId, self.professionId, practiced[0].difficulty, practice=True)
 
             self.recipeChoice.pop(avId, None)
             return
@@ -106,18 +95,14 @@ class DistributedCraftingMinigameAI(DistributedInstanceBaseAI):
 
         self.air.mongoInterface.recordStat(avId, "recipe", recId, quality)
 
-        # personal craft that spent ingredients and made something, counts for the personal ladder
+        # One event per item produced. Community-style crafts bailed out above
+        # (they advance the practice ladder instead); reaching here means a
+        # personal craft that spent ingredients and made something, so it counts
+        # toward the personal ladder.
         eventId = badge_events.PROFESSION_TO_PERSONAL_EVENT.get(self.professionId)
 
         if eventId is not None:
             self.air.badgeManager.d_accumulate(avId, eventId)
-
-        QuestMgr.getInstance().addQuestGoalProgress(
-            self.air, avId, QUEST_TYPE_COMMUNITY_CRAFT, amount=1,
-            craft_zone=CRAFT_ZONE_OFFSET + self.professionId)
-
-        self.air.experienceManager.grantCraftExp(
-            avId, self.professionId, recipe.difficulty, practice=False)
 
         self.recipeChoice.pop(avId, None)
 

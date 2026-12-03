@@ -63,11 +63,6 @@ ALLOW_MODERATION_ACTIONS = 3007
 
 BROADCAST_MESSAGE_TO_ALL_AI = 4005
 
-ACCOUNT_SET_MUTE = 20040
-ACCOUNT_SET_IGNORED = 20041
-
-OTP_DO_ID_PLAYER_FRIENDS_MANAGER = 4687
-
 local inspect = require("inspect")
 
 -- Load the TalkFilter
@@ -179,96 +174,9 @@ function retrieveFairy(client, data)
     client:sendDisconnect(CLIENT_DISCONNECT_ACCOUNT_ERROR, "Failed to retrieveFairy.", false)
 end
 
-function setIgnoredList(userTable, ids)
-    local ignored = {}
-    if type(ids) == "table" then
-        for _, id in pairs(ids) do
-            local number = tonumber(id)
-            if number ~= nil then
-                ignored[number] = true
-            end
-        end
-    end
-    userTable.ignored = ignored
-end
-
-function isIgnoring(userTable, accountId)
-    return userTable.ignored ~= nil and userTable.ignored[tonumber(accountId)] == true
-end
-
--- no open chat and no speedchat+, only the menu's phrases go in or out, staff see everything
-function isSpeedChatOnly(userTable)
-    if userTable.accountType == "Moderator" or userTable.accountType == "Administrator" then
-        return false
-    end
-
-    return not userTable.openChat and not userTable.speedChatPlus
-end
-
--- a phrase arrives as its own text, same test filterWhitelist uses
-function isSpeedChatPhrase(message)
-    return SPEEDCHAT[message] ~= nil
-end
-
-function isMuted(userTable)
-    if not userTable.muted then
-        return false
-    end
-    if userTable.mutedUntil == nil or userTable.mutedUntil == 0 then
-        return true
-    end
-    return os.time() < userTable.mutedUntil
-end
-
-function sendMuteToClient(client, userTable)
-    if userTable.avatarId == nil then
-        return
-    end
-    local dg = datagram:new()
-    dg:addUint16(CLIENT_OBJECT_UPDATE_FIELD)
-    dg:addUint32(userTable.avatarId)
-    client:packFieldToDatagram(dg, "DistributedFairyPlayer", "setMute", {isMuted(userTable) and 1 or 0}, true)
-    client:sendDatagram(dg)
-end
-
 function handleDatagram(client, msgType, dgi)
     -- Internal datagrams
-    if msgType == ACCOUNT_SET_MUTE then
-        local userTable = client:userTable()
-        userTable.muted = dgi:readUint8() == 1
-        userTable.mutedUntil = dgi:readUint32()
-        userTable.muteReason = dgi:readString()
-        client:userTable(userTable)
-        sendMuteToClient(client, userTable)
-        return
-    elseif msgType == ACCOUNT_SET_IGNORED then
-        local userTable = client:userTable()
-        local ids = {}
-        local count = dgi:readUint16()
-        for i = 1, count do
-            ids[i] = dgi:readUint32()
-        end
-        setIgnoredList(userTable, ids)
-        client:userTable(userTable)
-        return
-    end
-
     client:warn(string.format("Received unknown server msgtype %d", msgType))
-end
-
-function addIgnoreRemote(client, accountId, ignoreId)
-    local json = require("json")
-    local body = json.encode({accountId = accountId, ignoreId = ignoreId})
-    local response, error_message = http.post(API_BASE .. "addIgnore", {
-        body=body,
-        headers={
-            ["Authorization"]=API_TOKEN,
-            ["Content-Type"]="application/json"
-        }
-    })
-    if error_message then
-        client:warn(string.format("addIgnore failed: %s", error_message))
-    end
 end
 
 function receiveDatagram(client, dgi)
@@ -338,7 +246,6 @@ function handleLogin(client, dgi)
     local dislId
     local linkedToParent
     local accountDisabled
-    local accountType
     if PRODUCTION_ENABLED then
         local json = require("json")
         local crypto = require("crypto")
@@ -432,7 +339,7 @@ function handleLogin(client, dgi)
         end
         dislId = 1
         linkedToParent = false
-        accountType = "Administrator" -- Administrator/Player
+        accountType = "Player" -- Administrator
         speedChatPlus = false
         if WANT_SPEEDCHAT_PLUS then
             speedChatPlus = true
@@ -444,25 +351,10 @@ function handleLogin(client, dgi)
     local account = json.decode(retrieveAccount("userName=" .. urlencode(playToken)))
     local accountId = account._id
 
-    -- The local Mongo document is authoritative for staff status, not the play
-    -- token (production) or the dev-mode hardcode above: a missing or garbled
-    -- value here reads as "Player", never as GM.
-    accountType = account.accountType or "Player"
-    speedChatPlus = account.speedChatPlus == true
-
-    if account.deleted == true then
-        client:sendDisconnect(CLIENT_DISCONNECT_ACCOUNT_ERROR, "This account has been deleted.", true)
-        return
-    end
-
-    -- set from /gm/admin, never true for staff
-    if account.loginLocked == true then
-        client:sendDisconnect(CLIENT_DISCONNECT_ACCOUNT_ERROR, "Logging in is closed for now. Please try again later.", true)
-        return
-    end
-
-    if tonumber(account.banned) == 1 or tonumber(account.terminated) == 1 then
-        accountDisabled = true
+    if not PRODUCTION_ENABLED then
+        if tonumber(account.banned) == 1 or tonumber(account.terminated) == 1 then
+            accountDisabled = true
+        end
     end
 
     if accountDisabled then
@@ -481,15 +373,11 @@ function handleLogin(client, dgi)
             LAST_LOGIN = os.date("%a %b %d %H:%M:%S %Y"),
         })
 
-        loginAccount(client, fields, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus, {
-            muted = tonumber(account.muted) == 1,
-            mutedUntil = tonumber(account.mutedUntilEpoch) or 0,
-            muteReason = account.muteReason or ""
-        }, account.publicName or "")
+        loginAccount(client, fields, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
     end)
 end
 
-function loginAccount(client, account, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus, moderation, publicName)
+function loginAccount(client, account, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
     -- Eject other client if already logged in.
     local ejectDg = datagram:new()
     client:addServerHeaderWithAccountId(ejectDg, accountId, CLIENT_AGENT_EJECT)
@@ -510,21 +398,18 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
     userTable.accountId = accountId
     userTable.avatars = account.ACCOUNT_AV_SET
     userTable.playToken = playToken
-    userTable.publicName = publicName or ""
     userTable.isPaid = isPaid
-    userTable.speedChatPlus = speedChatPlus
+    -- TODO: A way to toggle SpeedChat Plus, re-enable when ready
+    userTable.speedChatPlus = true -- speedChatPlus
     userTable.openChat = openChat
     userTable.accountType = accountType
-    userTable.muted = moderation ~= nil and moderation.muted or false
-    userTable.mutedUntil = moderation ~= nil and moderation.mutedUntil or 0
-    userTable.muteReason = moderation ~= nil and moderation.muteReason or ""
     client:userTable(userTable)
 
     -- Log the event
     client:writeServerEvent("account-login", "FairyClient", string.format("%d", accountId))
 
    -- Moderation handler
-    if accountType == "Moderator" or accountType == "Administrator" then
+    if accountType ~= "Player" then
         -- This account is allowed to perform moderation actions.
         local dg = datagram:new()
         dg:addServerHeader(BROADCAST_MESSAGE_TO_ALL_AI, accountId, ALLOW_MODERATION_ACTIONS)
@@ -537,15 +422,10 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
     local avatarId = userTable.avatars[1]
 
     local json = require("json")
+    local account = json.decode(retrieveAccount("userName=" .. urlencode(playToken)))
     local fairy = json.decode(retrieveFairy(client, "playToken=" .. urlencode(playToken)))
 
-    if fairy.puppetActive then
-        client:sendDisconnect(CLIENT_DISCONNECT_ACCOUNT_ERROR, fairy.name .. " is out as a puppet right now. Dismiss the puppet in the GM portal, then log in again.", false)
-        return
-    end
-
     userTable.avatarName = fairy.name
-    setIgnoredList(userTable, fairy.ignored)
     client:userTable(userTable)
 
     local resp = datagram:new()
@@ -554,8 +434,7 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
     resp:addString("All Ok") -- errorString
     resp:addUint32(avatarId) -- avatarId
     resp:addUint32(dislId) -- accountId
-    -- the client reads this as accountDName and puts it on its own avatar
-    resp:addString(userTable.publicName) -- accountDName
+    resp:addString(playToken) -- playToken
     resp:addUint8(1) -- accountNameApproved
 
     if openChat then
@@ -602,31 +481,24 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
 
     local playerFields = {
         setAccess = {setAccess},
-        -- the D-Name (or Guest#####), never the Account ID
-        setDISLname = {userTable.publicName},
+        setDISLname = {playToken},
         setDISLid = {accountId}
     }
 
-    local isStaff = accountType == "Moderator" or accountType == "Administrator"
-    if isStaff and fairy.famousFairy and tonumber(fairy._id) == tonumber(avatarId) then
-        playerFields.setFamousFairyId = {avatarId}
-        client:sendActivateObject(avatarId, "DistributedFamousFairyGM", playerFields)
-    elseif isStaff and fairy.gmVisible then
+    if accountType ~= "Player" then
         client:sendActivateObject(avatarId, "DistributedFairyGM", playerFields)
+        -- playerFields.setFamousFairyId = {1000000021} -- Terence
+        -- client:sendActivateObject(avatarId, "DistributedFamousFairyGM", playerFields)
     else
         client:sendActivateObject(avatarId, "DistributedFairyPlayer", playerFields)
     end
     client:objectSetOwner(avatarId, true)
 
-    if isMuted(userTable) then
-        sendMuteToClient(client, userTable)
-    end
-
     -- Let the UberDog know about our avatar usage.
-    sendUsage(client, userTable.publicName, userTable.openChat, 0, avatarId, accountId, userTable.isPaid, false)
+    sendUsage(client, userTable.playToken, userTable.openChat, 0, avatarId, accountId, userTable.isPaid, false)
 
     -- Let the UberDog know about our avatar usage (going offline post remove).
-    sendUsage(client, userTable.publicName, userTable.openChat, avatarId, 0, accountId, userTable.isPaid, true)
+    sendUsage(client, userTable.playToken, userTable.openChat, avatarId, 0, accountId, userTable.isPaid, true)
 
     avatarSpeedChatPlusStates[avatarId] = userTable.speedChatPlus
 end
@@ -640,8 +512,9 @@ function handleAddInterest(client, dgi)
     client:handleAddInterest(handle, context, parent, zones)
 end
 
-function sendUsage(client, playerName, openChat, priorAvatar, newAvatar, accountId, isPaid, postRemove)
+function sendUsage(client, playToken, openChat, priorAvatar, newAvatar, accountId, isPaid, postRemove)
     -- Log avatar usage
+    local playerName = playToken
     local playerNameApproved = 1
     local openChatEnabled = "NO"
     local createFriendsWithChat = "NO"
@@ -685,13 +558,12 @@ function sendUsage(client, playerName, openChat, priorAvatar, newAvatar, account
     dg:addInt8(playerNameApproved) -- playerNameApproved
 
     -- maxAvatars
-    -- Three, as it was before November 10, 2011, when Disney cut it to one
-    -- fairy per account. The client always kept the ability. Sunrise chose one
-    -- for accuracy to the game's final state; we would rather have the earlier
-    -- one. web-api enforces the same number when a fairy is created, and serves
-    -- the login the fairy the website last chose (account.playerId), rather
-    -- than whichever happens to be found first.
-    local maxAvatars = 3
+    -- NOTE: Sunrise only supports one Fairy or Sparrow Man character per account.
+    -- Sunrise is aiming for accuracy as close as possible, even if the client may allow it still.
+
+    -- Prior to November 10, 2011, you could create up to three fairies or sparrow men.
+    -- After that date, you could only create one fairy per Disney account.
+    local maxAvatars = 1
 
     dg:addInt32(maxAvatars) -- maxAvatars
 
@@ -704,6 +576,11 @@ function sendUsage(client, playerName, openChat, priorAvatar, newAvatar, account
     end
 end
 
+-- Fields that must never be packed into an owner generate.  The client's
+-- setAccess reads localPlayerFairy, which is not assigned until
+-- processCreateOwnerObject returns, so delivering it here panics the client
+-- with a null reference.  It is neither required nor ownrequired in the
+-- client's DC: it only ever arrives as a field update once the object exists.
 local OWNER_GENERATE_SKIP_FIELDS = {
     setAccess = true,
 }
@@ -714,8 +591,9 @@ function handleAddOwnership(client, doId, parent, zone, dc, dgi)
     local avatarId = userTable.avatarId
     if doId == avatarId then
         client:writeServerEvent("selected-avatar", "FairyClient", string.format("%d|%d", accountId, avatarId))
-        client:addSessionObject(doId)
     end
+
+    client:addSessionObject(doId)
 
     local requiredFields = {}
     local ownRequiredFields = {}
@@ -738,36 +616,27 @@ function handleAddOwnership(client, doId, parent, zone, dc, dgi)
         end
     end
 
-    local packer = dcpacker:new()
-    local requiredField2Value = {}
-    local otherField2Value = {}
+    -- TODO: Handle if the object isn't in database.
+    client:getDatabaseValues(doId, dcClass:getName(), dbFields, function (_, success, databaseFields)
+        local requiredField2Value = {}
+        local otherField2Value = {}
+        local packer = dcpacker:new()
 
-    for _, requiredField in ipairs(requiredFields) do
-        local value = packer:unpackField(requiredField, dgi)
-        requiredField2Value[requiredField] = value
-    end
+        -- First, we unpack all the required fields:
+        for _, requiredField in ipairs(requiredFields) do
+            local value = packer:unpackField(requiredField, dgi)
+            requiredField2Value[requiredField] = value
+        end
 
-    if dgi:getRemainingSize() > 0 then
-        local ok, numOtherFieldsIn = pcall(function() return dgi:readUint16() end)
-        if not ok then
-            client:debug(string.format("Handling ownership generation for class \"%s\": no other fields present despite getRemainingSize() > 0", dcClass:getName()))
-        else
-            for i = 1, numOtherFieldsIn, 1 do
-                local fieldOk, fieldId = pcall(function() return dgi:readUint16() end)
-                if not fieldOk then
-                    client:warn("handleAddOwnership: failed reading other-field id, stopping early")
-                    break
-                end
+        -- Then the other fields, if any:
+        if dgi:getRemainingSize() > 0 then
+            local numFields = dgi:readUint16()
+            for i = 1, numFields, 1 do
+                local fieldId = dgi:readUint16()
                 local dcField = dcFile:getFieldByIndex(fieldId)
                 local value = packer:unpackField(dcField, dgi)
                 otherField2Value[dcField:getName()] = value
             end
-        end
-    end
-
-    client:getDatabaseValues(doId, dcClass:getName(), dbFields, function (_, success, databaseFields)
-        if not success or databaseFields == nil then
-            databaseFields = {}
         end
 
         -- Now, populate the ownrequired fields with data.
@@ -815,14 +684,17 @@ function handleAddOwnership(client, doId, parent, zone, dc, dgi)
         resp:addUint32(zone) -- zoneId
         -- resp:addString(name) -- setName
         resp:addDatagram(generateData)
-        resp:addUint16(numOtherFields)
         if numOtherFields > 0 then
+            resp:addUint16(numOtherFields)
             resp:addDatagram(otherData)
         end
         client:sendDatagram(resp)
     end)
 end
 
+-- The client let these through, but they tripped Disney's banned phrase list
+-- or our banned word combos and the server blocked them. I'm logging that
+-- separately for moderation.
 function writeChatViolationEvents(client, accountId, avatarId, chatType, message, badPhrases, badCombos)
     if #badPhrases > 0 then
         client:writeServerEvent("banned-phrase", "FairyClient", string.format("%d|%d|%s|%s|%s", accountId, avatarId, chatType, formatChatViolations(badPhrases), message))
@@ -846,22 +718,14 @@ function handleClientDistributedFairyPlayer_setTalk(client, doId, fieldId, data)
     -- All other data are blank values, except for chat.
     local message = data[4] --chat
 
-    if isMuted(userTable) then
-        client:writeServerEvent("muted-chat", "FairyClient", string.format("%d|%d|%s", accountId, avatarId, message))
-        return
-    end
-
-    -- the client can't type this, a modified one might
-    if isSpeedChatOnly(userTable) and not isSpeedChatPhrase(message) then
-        client:writeServerEvent("speedchat-only-typed", "FairyClient", string.format("%d|%d|%s", accountId, avatarId, message))
-        return
-    end
-
     -- Log it for moderation purposes.
     local cleanMessage, _, badPhrases, badCombos = filterWhitelist(message, false)
     client:writeServerEvent("chat-message", "FairyClient", string.format("%d|%d|%s|%s", accountId, avatarId, message, cleanMessage))
     writeChatViolationEvents(client, accountId, avatarId, "open", message, badPhrases, badCombos)
 
+    -- A banned combo is the whole point of the message, so starring the words
+    -- out would still leave the sentence readable around them. Drop it the way
+    -- the client drops a banned phrase: nobody, the sender included, sees it.
     if #badCombos > 0 then
         return
     end
@@ -889,28 +753,15 @@ function handleDistributedFairyPlayer_setTalk(client, doId, fieldId, data)
     -- The rest are intentionally left blank.
     local modifications = {}
 
-    if isIgnoring(userTable, accountId) then
-        return
+    -- Special cases
+    local filterOverride = true
+
+    -- sender, receiver
+    if (avatarSpeedChatPlusStates[avatarId] and userTable.speedChatPlus) then
+        filterOverride = false
     end
 
-    -- dropped, not blanked to *, an empty bubble still shows someone talking
-    if isSpeedChatOnly(userTable) and not isSpeedChatPhrase(message) then
-        return
-    end
-
-    local recipientIsStaff = userTable.accountType == "Moderator" or
-        userTable.accountType == "Administrator"
-
-    if not recipientIsStaff then
-        local filterOverride = true
-
-        -- sender, receiver
-        if (avatarSpeedChatPlusStates[avatarId] and userTable.speedChatPlus) then
-            filterOverride = false
-        end
-
-        message, modifications = filterWhitelist(message, filterOverride)
-    end
+    message, modifications = filterWhitelist(message, filterOverride)
 
     local dg = datagram:new()
     dg:addUint16(CLIENT_OBJECT_UPDATE_FIELD)
@@ -935,21 +786,13 @@ function handleClientDistributedFairyPlayer_setTalkWhisper(client, doId, fieldId
         return
     end
 
-    if isMuted(userTable) then
-        client:writeServerEvent("muted-whisper", "FairyClient", string.format("%d|%d|%s", accountId, avatarId, message))
-        return
-    end
-
-    if isSpeedChatOnly(userTable) and not isSpeedChatPhrase(message) then
-        client:writeServerEvent("speedchat-only-typed", "FairyClient", string.format("%d|%d|%s", accountId, avatarId, message))
-        return
-    end
-
     local cleanMessage, modifications, badPhrases, badCombos = filterWhitelist(message)
 
-    client:writeServerEvent("whisper-sent", "FairyClient", string.format("%d|%d|%d|%s|%s", accountId, avatarId, doId, message, cleanMessage))
+    -- Log it for moderation purposes.
+    client:writeServerEvent("whisper-chat-message", "FairyClient", string.format("%d|%d|%s|%s", accountId, avatarId, message, cleanMessage))
     writeChatViolationEvents(client, accountId, avatarId, "whisper", message, badPhrases, badCombos)
 
+    -- Banned combo: drop the whisper outright rather than sending it starred.
     if #badCombos > 0 then
         return
     end
@@ -970,89 +813,10 @@ function handleClientDistributedFairyPlayer_setTalkWhisper(client, doId, fieldId
     client:sendDatagram(sender)
 end
 
-function handleDistributedFairyPlayer_setTalkWhisper(client, doId, fieldId, data)
-    local userTable = client:userTable()
-    if isIgnoring(userTable, data[2]) then
-        return
-    end
-
-    if isSpeedChatOnly(userTable) and not isSpeedChatPhrase(data[4]) then
-        return
-    end
-
-    local dg = datagram:new()
-    dg:addUint16(CLIENT_OBJECT_UPDATE_FIELD)
-    dg:addUint32(doId)
-    client:packFieldToDatagram(dg, "DistributedFairyPlayer", "setTalkWhisper", data, true)
-    client:sendDatagram(dg)
-end
-
-function forwardToFriendsManager(client, fieldName, data)
-    local dg = datagram:new()
-    client:addServerHeader(dg, OTP_DO_ID_PLAYER_FRIENDS_MANAGER, STATESERVER_OBJECT_UPDATE_FIELD)
-    dg:addUint32(OTP_DO_ID_PLAYER_FRIENDS_MANAGER)
-    client:packFieldToDatagram(dg, "FMPlayerFriendsManager", fieldName, data, true)
-    client:routeDatagram(dg)
-end
-
-function sendFriendsManagerFieldToClient(client, fieldName, data)
-    local dg = datagram:new()
-    dg:addUint16(CLIENT_OBJECT_UPDATE_FIELD)
-    dg:addUint32(OTP_DO_ID_PLAYER_FRIENDS_MANAGER)
-    client:packFieldToDatagram(dg, "FMPlayerFriendsManager", fieldName, data, true)
-    client:sendDatagram(dg)
-end
-
-function handleClientFMPlayerFriendsManager_setTalkAccount(client, doId, fieldId, data)
-    local userTable = client:userTable()
-    if isMuted(userTable) then
-        client:writeServerEvent("muted-whisper-account", "FairyClient", string.format("%d|%s", userTable.accountId, tostring(data[4])))
-        return
-    end
-    forwardToFriendsManager(client, "setTalkAccount", data)
-end
-
-function handleClientFMPlayerFriendsManager_setTalkAccountGroup(client, doId, fieldId, data)
-    local userTable = client:userTable()
-    if isMuted(userTable) then
-        client:writeServerEvent("muted-whisper-group", "FairyClient", string.format("%d|%s", userTable.accountId, tostring(data[3])))
-        return
-    end
-    forwardToFriendsManager(client, "setTalkAccountGroup", data)
-end
-
-function handleFMPlayerFriendsManager_setTalkAccount(client, doId, fieldId, data)
-    local userTable = client:userTable()
-    local senderId = tonumber(data[2])
-    if senderId ~= userTable.accountId and isIgnoring(userTable, senderId) then
-        return
-    end
-
-    -- the sender's own echo is left alone
-    if senderId ~= userTable.accountId and isSpeedChatOnly(userTable) and not isSpeedChatPhrase(data[4]) then
-        return
-    end
-
-    sendFriendsManagerFieldToClient(client, "setTalkAccount", data)
-end
-
-function handleFMPlayerFriendsManager_invitationFrom(client, doId, fieldId, data)
-    local userTable = client:userTable()
-    if isIgnoring(userTable, data[1]) then
-        return
-    end
-    sendFriendsManagerFieldToClient(client, "invitationFrom", data)
-end
-
 -- Make sure these works for puppets as well.
 handleClientDistributedFairyGM_setTalk = handleClientDistributedFairyPlayer_setTalk
 handleDistributedFairyGM_setTalk = handleDistributedFairyPlayer_setTalk
 handleClientDistributedFairyGM_setTalkWhisper = handleClientDistributedFairyPlayer_setTalkWhisper
-handleDistributedFairyGM_setTalkWhisper = handleDistributedFairyPlayer_setTalkWhisper
-handleClientDistributedFamousFairyGM_setTalk = handleClientDistributedFairyPlayer_setTalk
-handleDistributedFamousFairyGM_setTalk = handleDistributedFairyPlayer_setTalk
-handleClientDistributedFamousFairyGM_setTalkWhisper = handleClientDistributedFairyPlayer_setTalkWhisper
-handleDistributedFamousFairyGM_setTalkWhisper = handleDistributedFairyPlayer_setTalkWhisper
 
 function getCategoryDescription(category)
     if category == "MODERATION_FOUL_LANGUAGE" then
@@ -1079,43 +843,14 @@ function handleClientCentralLogger_sendMessage(client, doId, fieldId, data)
     local toLog = eventString .. "|" .. string.format("%d", targetDISLId) .. "|" .. string.format("%d", targetAvId)
     client:writeServerEvent(category, "CentralLogger", toLog)
 
-    -- CentralLogger carries every client event -- teleports, playmode changes,
-    -- the lot. Only the MODERATION_ ones are somebody reporting somebody.
-    local isReport = string.sub(category, 1, 11) == "MODERATION_"
-
-    if isReport and targetDISLId > 0 then
-        local userTable = client:userTable()
-        if userTable.ignored == nil then
-            userTable.ignored = {}
-        end
-        userTable.ignored[targetDISLId] = true
-        client:userTable(userTable)
-        addIgnoreRemote(client, userTable.accountId, targetDISLId)
+    if PRODUCTION_ENABLED then
+        -- Send a request to our Discord service for moderation.
+        dg = datagram:new()
+        client:addServerHeader(dg, CENTRAL_LOGGER_REQUEST, CENTRAL_LOGGER_REQUEST)
+        dg:addString(REPORTS_WEBHOOK_URL) -- webhookUrl
+        dg:addString(eventString) -- message
+        dg:addString(getCategoryDescription(category)) -- category
+        dg:addUint32(targetAvId) -- targetAvId
+        client:routeDatagram(dg)
     end
-
-    if not isReport then
-        return
-    end
-
-    -- Hand the report to the reporting service, which files it in the GM portal
-    -- and posts it to Discord if a webhook is configured. This is no longer
-    -- behind PRODUCTION_ENABLED: a report that is never stored is a report
-    -- nobody can act on, and the portal is where staff read them. Sent as a
-    -- datagram rather than posted from here because this runs in the client
-    -- agent's message loop, and an HTTP call would stall every other client
-    -- while it waited.
-    local userTable = client:userTable()
-
-    dg = datagram:new()
-    client:addServerHeader(dg, CENTRAL_LOGGER_REQUEST, CENTRAL_LOGGER_REQUEST)
-    dg:addString(REPORTS_WEBHOOK_URL) -- webhookUrl, blank to skip Discord
-    dg:addString(eventString) -- message
-    dg:addString(getCategoryDescription(category)) -- category, for people
-    dg:addString(category) -- category code, for the record
-    dg:addUint32(targetAvId) -- targetAvId
-    dg:addUint32(targetDISLId) -- targetDISLId
-    dg:addUint32(userTable.avatarId or 0) -- reporterAvId
-    dg:addUint32(userTable.accountId or 0) -- reporterDISLId
-    dg:addString(userTable.avatarName or "") -- reporterName
-    client:routeDatagram(dg)
 end
