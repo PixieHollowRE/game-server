@@ -360,9 +360,9 @@ class FairiesAIRepository(AIDistrict, ServerBase, RealmPopulationRegistry):
         }
 
         try:
-            requests.post('https://api.sunrise.games/api/setPopulation', json=data, headers=headers)
-        except:
-            self.notify.warning('Failed to send district population!')
+            requests.post('https://api.sunrise.games/api/setPopulation', json=data, headers=headers, timeout=3)
+        except Exception as e:
+            self.notify.warning(f'Failed to send district population: {e}')
 
     def incrementPopulation(self):
         AIDistrict.incrementPopulation(self)
