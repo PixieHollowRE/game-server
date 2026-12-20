@@ -99,8 +99,6 @@ else
     API_BASE = "http://127.0.0.1/fairies/api/internal/"
 end
 
-API_BASE = "https://pixie-hollow.sunrise.games/fairies/api/internal/"
-
 avatarSpeedChatPlusStates = {}
 
 -- TODO: These three functions should be moved to their own

@@ -26,8 +26,6 @@ else
     API_BASE = "http://127.0.0.1/fairies/api/internal/"
 end
 
-API_BASE = "https://pixie-hollow.sunrise.games/fairies/api/internal/"
-
 function retrieveObject(participant, doId)
     local connAttempts = 0
 
