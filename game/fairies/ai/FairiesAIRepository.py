@@ -32,6 +32,7 @@ from game.otp.ai.AIDistrict import AIDistrict
 from game.otp.server.ServerBase import ServerBase
 from game.otp.server.ServerGlobals import PIXIE_HOLLOW
 from game.fairies.fairy.npc.QuestZoneData import QUEST_ZONES
+import requests
 
 
 class FairiesAIRepository(AIDistrict, ServerBase, RealmPopulationRegistry):
