@@ -12,9 +12,10 @@ def getActiveTags() -> list[str]:
     apart would mean the server acting on a hotspot the player can't see.
     """
     tags = [
-        "Meadow_Masquerade2012",
-        "Speedchat_Masquerade",
-        "Meadow_Theater_Dollhouse"
+        "Meadow_WinterWonder2012",
+        "Speedchat_WinterWonder",
+        "Meadow_Theater_HolidayKitchen",
+        "Meadow_Snowball_Fight",
     ]
 
     # Handle Seasonal changes for PP/Tearoom automatically
