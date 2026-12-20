@@ -246,6 +246,8 @@ function handleLogin(client, dgi)
     local dislId
     local linkedToParent
     local accountDisabled
+    local dname = ""
+    local dnameApproved = 0
     if PRODUCTION_ENABLED then
         local json = require("json")
         local crypto = require("crypto")
@@ -284,6 +286,8 @@ function handleLogin(client, dgi)
 
             -- Retrieve data from the API response.
             playToken = jsonData.playToken
+            dname = jsonData.dname or ""
+            dnameApproved = tonumber(jsonData.dnameApproved) or 0
             if tonumber(jsonData.OpenChat) == 1 then
                 openChat = true
             else
@@ -373,11 +377,11 @@ function handleLogin(client, dgi)
             LAST_LOGIN = os.date("%a %b %d %H:%M:%S %Y"),
         })
 
-        loginAccount(client, fields, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
+        loginAccount(client, fields, accountId, playToken, dname, dnameApproved, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
     end)
 end
 
-function loginAccount(client, account, accountId, playToken, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
+function loginAccount(client, account, accountId, playToken, dname, dnameApproved, openChat, isPaid, dislId, linkedToParent, accountType, speedChatPlus)
     -- Eject other client if already logged in.
     local ejectDg = datagram:new()
     client:addServerHeaderWithAccountId(ejectDg, accountId, CLIENT_AGENT_EJECT)
@@ -393,11 +397,17 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
 
     client:authenticated(true)
 
+    if dname == "" or dnameApproved ~= 1 then
+        dname = string.format("Guest%d", accountId)
+    end
+
     -- Store the account id and avatar list into our client's user table:
     local userTable = client:userTable()
     userTable.accountId = accountId
     userTable.avatars = account.ACCOUNT_AV_SET
     userTable.playToken = playToken
+    userTable.dname = dname
+    userTable.dnameApproved = dnameApproved
     userTable.isPaid = isPaid
     -- TODO: A way to toggle SpeedChat Plus, re-enable when ready
     userTable.speedChatPlus = true -- speedChatPlus
@@ -434,8 +444,8 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
     resp:addString("All Ok") -- errorString
     resp:addUint32(avatarId) -- avatarId
     resp:addUint32(dislId) -- accountId
-    resp:addString(playToken) -- playToken
-    resp:addUint8(1) -- accountNameApproved
+    resp:addString(dname) -- playToken
+    resp:addUint8(dnameApproved) -- accountNameApproved
 
     if openChat then
         resp:addString("YES") -- openChatEnabled
@@ -481,7 +491,7 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
 
     local playerFields = {
         setAccess = {setAccess},
-        setDISLname = {playToken},
+        setDISLname = {dname},
         setDISLid = {accountId}
     }
 
@@ -495,10 +505,10 @@ function loginAccount(client, account, accountId, playToken, openChat, isPaid, d
     client:objectSetOwner(avatarId, true)
 
     -- Let the UberDog know about our avatar usage.
-    sendUsage(client, userTable.playToken, userTable.openChat, 0, avatarId, accountId, userTable.isPaid, false)
+    sendUsage(client, userTable.dname, userTable.dnameApproved, userTable.openChat, 0, avatarId, accountId, userTable.isPaid, false)
 
     -- Let the UberDog know about our avatar usage (going offline post remove).
-    sendUsage(client, userTable.playToken, userTable.openChat, avatarId, 0, accountId, userTable.isPaid, true)
+    sendUsage(client, userTable.dname, userTable.dnameApproved, userTable.openChat, avatarId, 0, accountId, userTable.isPaid, true)
 
     avatarSpeedChatPlusStates[avatarId] = userTable.speedChatPlus
 end
@@ -512,10 +522,10 @@ function handleAddInterest(client, dgi)
     client:handleAddInterest(handle, context, parent, zones)
 end
 
-function sendUsage(client, playToken, openChat, priorAvatar, newAvatar, accountId, isPaid, postRemove)
+function sendUsage(client, dname, dnameApproved, openChat, priorAvatar, newAvatar, accountId, isPaid, postRemove)
     -- Log avatar usage
-    local playerName = playToken
-    local playerNameApproved = 1
+    local playerName = dname
+    local playerNameApproved = dnameApproved
     local openChatEnabled = "NO"
     local createFriendsWithChat = "NO"
     local chatCodeCreation = "NO"
