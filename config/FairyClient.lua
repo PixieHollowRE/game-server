@@ -409,8 +409,7 @@ function loginAccount(client, account, accountId, playToken, dname, dnameApprove
     userTable.dname = dname
     userTable.dnameApproved = dnameApproved
     userTable.isPaid = isPaid
-    -- TODO: A way to toggle SpeedChat Plus, re-enable when ready
-    userTable.speedChatPlus = true -- speedChatPlus
+    userTable.speedChatPlus = speedChatPlus
     userTable.openChat = openChat
     userTable.accountType = accountType
     client:userTable(userTable)
