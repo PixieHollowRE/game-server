@@ -832,6 +832,8 @@ function getCategoryDescription(category)
         return "Rude Behavior"
     elseif category == "MODERATION_BAD_NAME" then
         return "Bad Name"
+    elseif category == "MODERATION_HACKING" then
+        return "Hacking"
     end
     return "Unknown Category"
 end
@@ -849,13 +851,16 @@ function handleClientCentralLogger_sendMessage(client, doId, fieldId, data)
     client:writeServerEvent(category, "CentralLogger", toLog)
 
     if PRODUCTION_ENABLED then
-        -- Send a request to our Discord service for moderation.
-        dg = datagram:new()
-        client:addServerHeader(dg, CENTRAL_LOGGER_REQUEST, CENTRAL_LOGGER_REQUEST)
-        dg:addString(REPORTS_WEBHOOK_URL) -- webhookUrl
-        dg:addString(eventString) -- message
-        dg:addString(getCategoryDescription(category)) -- category
-        dg:addUint32(targetAvId) -- targetAvId
-        client:routeDatagram(dg)
+        local categoryDesc = getCategoryDescription(category)
+        if categoryDesc ~= "Unknown Category" then
+            -- Send a request to our Discord service for moderation.
+            dg = datagram:new()
+            client:addServerHeader(dg, CENTRAL_LOGGER_REQUEST, CENTRAL_LOGGER_REQUEST)
+            dg:addString(REPORTS_WEBHOOK_URL) -- webhookUrl
+            dg:addString(eventString) -- message
+            dg:addString(categoryDesc) -- category
+            dg:addUint32(targetAvId) -- targetAvId
+            client:routeDatagram(dg)
+        end
     end
 end
