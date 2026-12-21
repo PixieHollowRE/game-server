@@ -10,7 +10,7 @@ def main():
     params = {}
     params['secretKey'] = secretKey
     params['action'] = 'kickPlayer'
-    params['arguments'] = [100000001]
+    params['arguments'] = [1000000019]
     print(params)
 
     # Kick player payload.
