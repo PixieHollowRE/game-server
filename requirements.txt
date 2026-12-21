@@ -1,2 +1,6 @@
 pymongo
 requests
+
+# For Sunrise RPC Server
+werkzeug
+json-rpc
