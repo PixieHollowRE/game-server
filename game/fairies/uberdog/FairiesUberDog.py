@@ -10,14 +10,16 @@ from game.fairies.distributed.FairiesGlobals import *
 
 from game.otp.ai.AIDistrict import AIDistrict
 from game.otp.uberdog.UberDog import UberDog
+from game.otp.server.ServerBase import ServerBase
 
 from game.fairies.distributed.MongoInterface import MongoInterface
 from game.fairies.distributed.RealmPopulation import RealmPopulationRegistry
 
 from game.fairies.uberdog.HolidayManagerUD import HolidayManagerUD
+from game.fairies.rpc.RPCServerUD import RPCServerUD
 
 
-class FairiesUberDog(UberDog, RealmPopulationRegistry):
+class FairiesUberDog(UberDog, ServerBase, RealmPopulationRegistry):
     notify = directNotify.newCategory("UberDog")
 
     def __init__(
@@ -30,6 +32,7 @@ class FairiesUberDog(UberDog, RealmPopulationRegistry):
             serverId, minChannel, maxChannel)
 
         RealmPopulationRegistry.__init__(self)
+        ServerBase.__init__(self)
 
         self.mongoInterface = MongoInterface(self)
 
@@ -61,15 +64,32 @@ class FairiesUberDog(UberDog, RealmPopulationRegistry):
             self.getGameDoId(), COMMUNITY_ALERTS_ALL,
             doId=self.allocateChannel())
 
+        self.gameMasterController = self.generateGlobalObject(OTP_DO_ID_GAME_MASTER_CONTROLLER, "GameMasterController")
         self.badgeManager = self.generateGlobalObject(OTP_DO_ID_FAIRIES_BADGE_MANAGER, "FairiesBadgeManager")
         self.realmGuardian = self.generateGlobalObject(OTP_DO_ID_REALM_GUARDIAN, "RealmGuardian")
         self.inventoryManager = self.generateGlobalObject(OTP_DO_ID_FAIRIES_INVENTORY_MANAGER, "FairyInventoryMgr")
         self.petManager = self.generateGlobalObject(OTP_DO_ID_FAIRIES_PET_MANAGER, "PetMgr")
         self.leaderBoardManager = self.generateGlobalObject(OTP_DO_ID_LEADERBOARD_MANAGER, "LeaderBoardMgr")
 
+        # Custom: Sunrise specific
+        if self.isProdServer():
+            self.rpcServer = RPCServerUD(self)
+
         # Ask any districts that are already up to (re)announce themselves, in
         # case they started before us and their startup registration was lost.
         self.requestDistrictRegistrations()
+
+    def sendSystemMessage(self, message: str) -> None:
+        self.gameMasterController.announce(message)
+
+    def sendSystemMessageAcknowledge(self, avatarId: int, reason: str) -> None:
+        self.sendUpdateToDoId(
+            "GameMasterController",
+            "setMessage",
+            OTP_DO_ID_GAME_MASTER_CONTROLLER,
+            ["ADMIN: " + reason, 0],
+            channelId=(1 << 32) + avatarId,
+        )
 
     def handleConnect(self, msgType, di):
         # Districts broadcast their headcount on their own schedule, so if we

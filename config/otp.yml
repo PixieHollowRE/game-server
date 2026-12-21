@@ -21,6 +21,9 @@ uberdogs:
     - class: CentralLogger
       id: 4688
 
+    - class: GameMasterController
+      id: 4750
+
     - class: HolidayManager
       id: 4756
 
