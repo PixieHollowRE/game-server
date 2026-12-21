@@ -377,10 +377,14 @@ end
 
 -- The FriendInfo blob the client's friends panel renders for `account`.
 function makeFriendInfo(account, onlineYesNo)
+    local displayName = account.dname
+    if not displayName or displayName == "" then
+        displayName = string.format("Guest%d", account.accountId or 0)
+    end
     return {
         account.name, -- avatarName
         account._id, -- avatarId
-        account.ownerAccount, -- playerName
+        displayName, -- playerName
         onlineYesNo, -- onlineYesNo
         -- Most of these values appears to be unused.
         0, -- openChatEnabledYesNo
