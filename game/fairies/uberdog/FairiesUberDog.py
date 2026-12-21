@@ -79,18 +79,6 @@ class FairiesUberDog(UberDog, ServerBase, RealmPopulationRegistry):
         # case they started before us and their startup registration was lost.
         self.requestDistrictRegistrations()
 
-    def sendSystemMessage(self, message: str) -> None:
-        self.gameMasterController.announce(message)
-
-    def sendSystemMessageAcknowledge(self, avatarId: int, reason: str) -> None:
-        self.sendUpdateToDoId(
-            "GameMasterController",
-            "setMessage",
-            OTP_DO_ID_GAME_MASTER_CONTROLLER,
-            ["ADMIN: " + reason, 0],
-            channelId=(1 << 32) + avatarId,
-        )
-
     def handleConnect(self, msgType, di):
         # Districts broadcast their headcount on their own schedule, so if we
         # restarted one can arrive before we reach playGame. Record it rather

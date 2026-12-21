@@ -214,6 +214,42 @@ function receiveDatagram(client, dgi)
     client:handleHeartbeat()
 end
 
+function sendLoginResponse(client, responseCode, errorString, avatarId, dislId, dname, dnameApproved, openChat, isPaid, speedChatPlus)
+    local resp = datagram:new()
+    resp:addUint16(CLIENT_LOGIN_FAIRIES_RESP)
+    resp:addUint8(responseCode) -- Return code
+    resp:addString(errorString) -- errorString
+    resp:addUint32(avatarId) -- avatarId
+    resp:addUint32(dislId) -- accountId
+    resp:addString(dname) -- playToken
+    resp:addUint8(dnameApproved) -- accountNameApproved
+
+    if openChat then
+        resp:addString("YES") -- openChatEnabled
+        resp:addString('CODE') -- createFriendsWithChat
+        resp:addString('YES') -- chatCodeCreationRule
+    else
+        resp:addString("NO") -- openChatEnabled
+        resp:addString('NO') -- createFriendsWithChat
+        resp:addString('NO') -- chatCodeCreationRule
+    end
+
+    if isPaid then
+        resp:addString("FULL") -- access
+    else
+        resp:addString("VELVET") -- access
+    end
+
+    if speedChatPlus then
+        resp:addString("YES") -- WhiteListResponse
+    else
+        resp:addString("NO") -- WhiteListResponse
+    end
+
+    -- Dispatch the response to the client.
+    client:sendDatagram(resp)
+end
+
 function handleLogin(client, dgi)
     local playToken = dgi:readString()
     local version = dgi:readString()
@@ -362,7 +398,12 @@ function handleLogin(client, dgi)
     end
 
     if accountDisabled then
-        client:sendDisconnect(LOGIN_BANNED, "There has been a reported violation of our Terms of Use connected to this account. For safety purposes, we have placed a temporary hold on the account. For more details, please review the messages sent to the e-mail address associated with this account.", false)
+        local accountDName = dname
+        if accountDName == "" or dnameApproved ~= 1 then
+            accountDName = string.format("Guest%d", accountId)
+        end
+
+        sendLoginResponse(client, LOGIN_BANNED, "There has been a reported violation of our Terms of Use connected to this account. For safety purposes, we have placed a temporary hold on the account. For more details, please review the messages sent to the e-mail address associated with this account.", 0, dislId, accountDName, dnameApproved, openChat, isPaid, speedChatPlus)
         return
     end
 
@@ -437,39 +478,7 @@ function loginAccount(client, account, accountId, playToken, dname, dnameApprove
     userTable.avatarName = fairy.name
     client:userTable(userTable)
 
-    local resp = datagram:new()
-    resp:addUint16(CLIENT_LOGIN_FAIRIES_RESP)
-    resp:addUint8(0) -- Return code
-    resp:addString("All Ok") -- errorString
-    resp:addUint32(avatarId) -- avatarId
-    resp:addUint32(dislId) -- accountId
-    resp:addString(dname) -- playToken
-    resp:addUint8(dnameApproved) -- accountNameApproved
-
-    if openChat then
-        resp:addString("YES") -- openChatEnabled
-        resp:addString('CODE') -- createFriendsWithChat
-        resp:addString('YES') -- chatCodeCreationRule
-    else
-        resp:addString("NO") -- openChatEnabled
-        resp:addString('NO') -- createFriendsWithChat
-        resp:addString('NO') -- chatCodeCreationRule
-    end
-
-    if isPaid then
-        resp:addString("FULL") -- access
-    else
-        resp:addString("VELVET") -- access
-    end
-
-    if speedChatPlus then
-        resp:addString("YES") -- WhiteListResponse
-    else
-        resp:addString("NO") -- WhiteListResponse
-    end
-
-    -- Dispatch the response to the client.
-    client:sendDatagram(resp)
+    sendLoginResponse(client, 0, "All Ok", avatarId, dislId, dname, dnameApproved, openChat, isPaid, speedChatPlus)
 
     -- Activate DistributedFairyPlayer
     userTable.avatarId = avatarId
